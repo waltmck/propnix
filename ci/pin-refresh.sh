@@ -20,7 +20,7 @@
 #   pending     upstream moved; awaiting the credentialed phase
 #   updated     rewritten and validated; the caller puts it in a PR
 #   blocked     the tool exited 4 — a human must act: no credential, the account does not own it (or one of
-#               its DLC), the pinned build has aged out of the store's list, or a construct the tool
+#               its DLC), a held build or release branch is no longer available, or a construct the tool
 #               refuses to guess at. NOT a failure: the caller opens an issue.
 #   failed      any other non-zero exit — a real bug, and the only outcome that fails the run
 #
@@ -83,8 +83,8 @@ phase_check() {
     detail=$(trim 400 < "$outdir/$game.check.err")
     case $rc in
       0) : ;;
-      # Exit 4 = a human must act. Reachable anonymously: a pinned build that has aged out of the store's
-      # (paginated) list, a withdrawn manifest, a delisted title. Recording this as `failed` would redden
+      # Exit 4 = a human must act. Reachable anonymously: a removed branch, an upstream rollback,
+      # an unavailable held build, a withdrawn manifest, a delisted title. Recording this as `failed` would redden
       # the run every week and never file the issue that says what to do.
       4)
         record "$game" blocked "$detail"; echo "  $game: BLOCKED — $detail" >&2

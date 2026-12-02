@@ -270,8 +270,13 @@ Drop a directory under `pkgs/games/<name>/` — it's auto-discovered into the sc
   (flag beats env beats try-all). A named account the store does not hold is an error listing the ones it
   does — never a silent fall-through to somebody else's.
 
-  Three row keys are written by `propnix pin` itself rather than by you:
+  These row keys are written by `propnix pin` itself rather than by you:
 
+  - **`branch` and `datePublished`** (GOG Galaxy, required) — the release track (`null` for the
+    default branch, otherwise its exact name) and the build's publication timestamp in GOG's UTC
+    format, `YYYY-MM-DDTHH:MM:SS+0000`. Discovery follows this branch and rejects candidates older
+    than this date without needing to find the old build upstream. New pins record both fields;
+    updates replace them together with the build and hash. `--recompute` preserves them.
   - **`depsBuildId`** (GOG) — some builds install a dependency *into the game directory* (homeworld-rm's
     `language_setup`) from GOG's **global** dependency repository, which `buildId` does not pin: the tree
     can change without the build changing. This records which repository build the pinned `outputHash` was
@@ -285,8 +290,7 @@ Drop a directory under `pkgs/games/<name>/` — it's auto-discovered into the sc
     hold never moves, so a held label is stable.
   - **`branch`** (Steam, optional) — the Steam branch this manifest came from; absent means `public`. `pin`
     uses it as the default for both discovery and manifest request codes, so a beta-pinned game
-    auto-updates *on its branch* without anyone remembering a flag (the explicit analogue of GOG's branch
-    inference, which Steam manifests do not support). `--branch` overrides it for one run; the update flow
+    auto-updates *on its branch* without anyone remembering a flag. `--branch` overrides it for one run; the update flow
     never rewrites it. `fetchSteamDepot` appends `-beta <name>` only when it is not `public`, so existing
     pins are byte-identical. Passworded/hidden branches are out of scope: appinfo does not list them, and
     `pin` refuses rather than guessing.
@@ -393,7 +397,7 @@ the eventually-consistent search API — a stale search index would mean a dupli
 
 A game the CI account does not own (or whose DLC it does not own) is reported **blocked**, not failed: the
 run stays green and the issue tells whoever owns it to run one command. So is a game whose upstream cannot
-be resolved at all — an aged-out GOG build, a retired Steam depot — and in that case the check emits a stub
+be resolved at all — a removed GOG branch, a retired Steam depot — and in that case the check emits a stub
 report carrying the tool's own explanation, so the issue still opens and says why. A game that genuinely
 **fails** does not abort the run either: it is recorded, every other game's work still lands, and a final
 step turns the run red afterwards. Every game it does update becomes its **own commit** in the PR
@@ -461,16 +465,22 @@ This lives in `versions.json` rather than the game's `default.nix` on purpose: i
 on a plain checkout without evaluating any Nix — `--check` stays a few seconds across every packaged game. (`dlc` is
 the existing precedent for a non-`fetchInfo` key there.) The rewriter preserves it untouched.
 
-### A GOG pin can age out, and that is the intended outcome
+### GOG updates survive an expired build listing
 
-GOG's builds API returns only its most recent builds, paginated. A pin that stays put for long enough —
-a `freeze`, a `pin.version.gog` holding an old release, or simply a game nobody has touched in a year —
-eventually names a build the list no longer contains. `propnix pin` then **refuses**: a build's release
-track is inferred from the build itself, so with it gone there is no honest way to tell which track the
-pin belonged to, and guessing could silently move a game from `Experimental` to the default branch (or
-the reverse). The game is reported **blocked**, the run stays green, and the issue asks a human to re-pin
-by hand. That is by design, not a gap: the alternative is a tool that quietly changes which release track
-a game follows.
+GOG's builds API exposes a limited recent-build list. Automatic updates use the required `branch`
+and `datePublished` fields in each Galaxy pin, so the old build need not remain in that list. The
+updater selects the newest public build on the recorded branch, rejects a publication date older
+than the pin's, and commits the new metadata only after all payloads and DLC hash successfully.
+Missing metadata is a schema error; there is no inference fallback. Every repository pin was migrated
+with its existing branch and date, including named tracks. NMS's expired build metadata was recovered
+from [GOGDB's archived product record](https://www.gogdb.org/data/products/1446213994/product.json).
+
+A removed branch or an upstream rollback still reports **blocked**. To deliberately choose another
+track or accept a rollback, run `propnix pin <game> --latest` for the default branch, or add
+`--gog-branch <name>` for a named track. The selected branch and publication date are recorded for
+future automatic updates. `pin.freeze` and `pin.version.gog` retain their existing semantics: a held
+version must still be available to resolve or fetch it. This change does not restore the ability to
+download or recompute an old build that GOG no longer lists.
 
 Credentials reach CI as repository secrets — `PROPNIX_GOG_TOKENS` (the `galaxy_tokens.json` text),
 `PROPNIX_STEAM_STORE_B64` (base64 of the credential tar) and optionally `PROPNIX_STEAM_USERNAME`. A missing

@@ -7,6 +7,8 @@
           "productId": "1441974651",
           "buildId": "56279155486691846",
           "version": "The_Jailhouse102_11056",
+          "branch": null,
+          "datePublished": "2023-02-24T14:39:31+0000",
           "outputHash": "sha256-9uVHiiUEiau+SoprASP6gOYRxnILM+GAlkIQZIxHxKA=",
           "outputHashMode": "recursive",
           "os": "windows",

@@ -132,6 +132,19 @@ impl Pin {
         self.obj.get(k).and_then(Value::as_str)
     }
 
+    /// GOG records the default branch as JSON null. Missing is a schema error, never an
+    /// instruction to guess the branch from a build that may have left GOG's recent-build list.
+    pub fn gog_branch(&self) -> Result<Option<&str>, Error> {
+        match self.obj.get("branch") {
+            Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s)),
+            _ => Err(Error::Schema(format!(
+                "{} requires branch: null for GOG's default branch, or a non-empty branch name",
+                self.loc
+            ))),
+        }
+    }
+
     /// The DLC id, when this pin is a DLC entry.
     pub fn dlc_id(&self) -> Option<&str> {
         self.opt_str("dlcId")
@@ -227,6 +240,18 @@ impl VersionsFile {
                 });
             }
         }
+        for pin in &out {
+            if pin.store == Store::GogGalaxy {
+                pin.gog_branch()?;
+                let date = pin.str_field("datePublished")?;
+                if !super::gog::valid_publication_date(date) {
+                    return Err(Error::Schema(format!(
+                        "{} requires datePublished in GOG's UTC format YYYY-MM-DDTHH:MM:SS+0000",
+                        pin.loc
+                    )));
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -283,6 +308,25 @@ impl VersionsFile {
         }
         let slot = self.slot_mut(loc)?;
         slot.insert(key.to_string(), insert_value(key, value));
+        Ok(())
+    }
+
+    /// Update provenance together with the build and hash. Both fields are required on GOG rows.
+    pub fn set_gog_metadata(
+        &mut self,
+        loc: &PinLoc,
+        branch: Option<&str>,
+        date: &str,
+    ) -> Result<(), Error> {
+        let slot = self.slot_mut(loc)?;
+        if !slot.contains_key("branch") || !slot.contains_key("datePublished") {
+            return Err(Error::Schema(format!("{loc} lacks GOG build metadata")));
+        }
+        slot.insert(
+            "branch".into(),
+            branch.map_or(Value::Null, |s| Value::String(s.into())),
+        );
+        slot.insert("datePublished".into(), Value::String(date.into()));
         Ok(())
     }
 
@@ -599,6 +643,8 @@ mod tests {
           "productId": "1238653230",
           "buildId": "59928886516479116",
           "version": "2.1.14",
+          "branch": "Experimental",
+          "datePublished": "2026-07-27T10:00:00+0000",
           "outputHash": "sha256-AAA=",
           "outputHashMode": "recursive",
           "os": "windows",
@@ -615,6 +661,8 @@ mod tests {
       "productId": "1238653230",
       "buildId": "59928886516479116",
       "version": "2.1.14",
+      "branch": "Experimental",
+      "datePublished": "2026-07-27T10:00:00+0000",
       "dlcId": "1831417704",
       "outputHash": "sha256-BBB=",
       "outputHashMode": "recursive",
@@ -866,6 +914,7 @@ mod tests {
       "x86_64-windows": [
         { "pname": "hk-win", "productId": "1308320804", "buildId": "59545516053866453",
           "version": "1.5.12620", "outputHash": "sha256-A=", "outputHashMode": "recursive",
+          "branch": "Public Beta", "datePublished": "2026-03-27T06:59:13+0000",
           "os": "windows", "lang": "en", "kind": "game", "generation": 2 }
       ]
     },

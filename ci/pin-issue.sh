@@ -242,6 +242,10 @@ gh pr create --fill
 \`outputHash\` — use it when you suspect the recorded hash rather than the version.
 \`propnix pin ${game} --check\` reports what upstream has, and needs no credential at all.
 
+For GOG, a removed branch or an upstream rollback needs an explicit choice:
+\`propnix pin ${game} --latest\` selects the default branch; add \`--gog-branch <name>\` to select
+a named track. This bypasses rollback protection and records the selected branch for future updates.
+
 </details>
 
 ---

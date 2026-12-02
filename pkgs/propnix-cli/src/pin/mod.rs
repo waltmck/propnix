@@ -37,8 +37,8 @@ pub struct Opts {
     /// Force a Steam branch, overriding each row's own `branch`. `None` = use the row's (or `public`).
     pub branch: Option<String>,
     pub mode: Mode,
-    /// Force a GOG release track instead of inferring it from the pinned build. Only meaningful in
-    /// `Latest` and `Scaffold` modes, where there is no pin to infer from.
+    /// Force a GOG release track instead of following the row's recorded branch. Only meaningful
+    /// in `Latest` and `Scaffold` modes.
     pub gog_branch: Option<String>,
     /// Which stored account to use per store. `None` = try every stored account of that type until one
     /// owns the title, which is what the fetchers already do. Precedence is settled by the caller:
@@ -105,9 +105,7 @@ where
 
 /// Which Steam branch a pin sits on: the explicit flag, else the row's own `branch`, else public.
 ///
-/// A Steam manifest carries no branch of its own, so — unlike GOG, where the pinned build identifies its
-/// release track — a beta pin cannot be inferred and must be RECORDED. Reading it from the row is what
-/// makes a beta-pinned game auto-update on its own branch without anyone remembering a flag.
+/// Reading the branch from the row makes a beta-pinned game auto-update on its own release track.
 fn steam_branch(opts: &Opts, pin: &Pin) -> String {
     opts.branch
         .clone()
@@ -125,7 +123,7 @@ pub enum Mode {
     /// recorded one. This is the "the hash looks wrong" repair: it answers "what SHOULD this pin's hash
     /// be?" without moving the game.
     Recompute,
-    /// Ignore the recorded build/manifest AND the inferred branch; go to the newest build and rehash.
+    /// Ignore the recorded build/manifest AND the GOG branch; go to the newest build and rehash.
     /// Deliberately bypasses the never-backwards guard, so it can move a game onto a different release
     /// track — say it explicitly with `--gog-branch`.
     Latest,
@@ -167,6 +165,9 @@ pub struct Change {
     /// row show. GOG gives a real `version_name`; Steam publishes none, so it gets the branch BUILD ID
     /// — the only monotonic, human-quotable label Steam has.
     pub version: Option<String>,
+    /// GOG provenance to commit with the new hash. Absent for Steam and --recompute, which keeps
+    /// the existing build's metadata. Never written until every payload has hashed successfully.
+    pub gog_build: Option<gog::BuildRef>,
 }
 
 pub struct Report {
@@ -246,8 +247,16 @@ pub fn check(opts: &Opts) -> Result<(Report, VersionsFile), Box<dyn std::error::
 }
 
 fn check_inner(opts: &Opts) -> Result<(Report, VersionsFile), Box<dyn std::error::Error>> {
+    check_with_builds(opts, gog::builds)
+}
+
+fn check_with_builds(
+    opts: &Opts,
+    mut builds: impl FnMut(&str, &str) -> Result<Vec<gog::BuildRef>, gog::GogError>,
+) -> Result<(Report, VersionsFile), Box<dyn std::error::Error>> {
     let file = VersionsFile::load(&versions_path(&opts.repo, &opts.game))?;
     let policy = file.policy()?;
+    let pins = file.pins()?;
     if policy.freeze && opts.mode == Mode::Update {
         // Frozen: report nothing to do and say why, so nobody has to go read versions.json to find out.
         eprintln!(
@@ -264,14 +273,13 @@ fn check_inner(opts: &Opts) -> Result<(Report, VersionsFile), Box<dyn std::error
             file,
         ));
     }
-    let pins = file.pins()?;
     let mut changes = Vec::new();
     // One appinfo snapshot per (Steam app, branch): a single response is atomic across all its depots,
     // which is what keeps a base game and its DLC depots on the same moment in time. The branch is part
     // of the key because two rows of one app may legitimately sit on different branches.
     let mut appinfo: BTreeMap<(u32, String), steam::AppInfo> = BTreeMap::new();
     // Cache GOG build lookups too — a base game and its DLC share a productId.
-    let mut gogbuild: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
+    let mut gogbuild: BTreeMap<(String, String), Vec<gog::BuildRef>> = BTreeMap::new();
 
     for p in &pins {
         match p.store {
@@ -290,19 +298,21 @@ fn check_inner(opts: &Opts) -> Result<(Report, VersionsFile), Box<dyn std::error
                         from: cur.to_string(),
                         to: cur.to_string(),
                         version: None,
+                        gog_build: None,
                     });
                     continue;
                 }
-                // Keyed by the CURRENT pin as well as the product: in Update mode the answer depends on
-                // which release branch this pin sits on, and a base game and its DLC share both.
-                let key = (product.clone(), format!("{os}:{cur}"));
-                let (build, version) = match gogbuild.get(&key) {
-                    Some(v) => v.clone(),
+                // One upstream snapshot per product/OS; select each row's recorded branch separately.
+                let key = (product.clone(), os.clone());
+                if let std::collections::btree_map::Entry::Vacant(e) = gogbuild.entry(key.clone()) {
+                    e.insert(builds(&product, &os)?);
+                }
+                let all = &gogbuild[&key];
+                let build = match opts.mode {
                     // An explicit `pin.version.gog` names the build to sit at, which may be BEHIND the
                     // newest — that is the point of it, so the backwards guard does not apply here.
-                    None if policy.version.contains_key("gog") && opts.mode == Mode::Update => {
+                    Mode::Update if policy.version.contains_key("gog") => {
                         let want = policy.version["gog"].clone();
-                        let all = gog::builds(&product, &os)?;
                         let b = all
                             .iter()
                             .find(|b| b.version_name == want || b.build_id == want)
@@ -318,67 +328,30 @@ fn check_inner(opts: &Opts) -> Result<(Report, VersionsFile), Box<dyn std::error
                                         .join(", ")
                                 ))
                             })?;
-                        gogbuild.insert(key, (b.build_id.clone(), b.version_name.clone()));
-                        (b.build_id.clone(), b.version_name.clone())
+                        b
                     }
-                    None if opts.mode == Mode::Latest => {
-                        let want = opts.gog_branch.clone();
-                        let all = gog::builds(&product, &os)?;
-                        let b = all
-                            .iter()
-                            .find(|b| b.public && b.branch.as_deref() == want.as_deref())
-                            .ok_or_else(|| {
-                                gog::GogError::Unsupported(format!(
-                                    "{product}/{os} has no public build on branch {want:?} (branches \
-                                     offered: {:?})",
-                                    all.iter().map(|b| b.branch.clone()).collect::<std::collections::BTreeSet<_>>()
-                                ))
-                            })?;
-                        gogbuild.insert(key, (b.build_id.clone(), b.version_name.clone()));
-                        (b.build_id.clone(), b.version_name.clone())
-                    }
-                    None => {
-                        let (newest, current) = gog::newest_on_pinned_branch(&product, &os, cur)?;
-                        // NEVER MOVE BACKWARDS. GOG timestamps every build, so compare those rather
-                        // than trusting list order or id magnitude. This is defence in depth: the
-                        // branch rule above already stops the known way to pick an older build (a pin
-                        // on a named release track like Factorio's "Experimental"), but a filter that
-                        // can silently downgrade a game is worth guarding twice.
-                        if !newest.date_published.is_empty()
-                            && !current.date_published.is_empty()
-                            && newest.date_published < current.date_published
-                        {
-                            // Typed, not a bare string: a rollback upstream is a human's call, so this
-                            // has to reach CI as Blocked (an issue) rather than as a red run — the same
-                            // treatment Steam's rollback refusal already got.
-                            return Err(gog::GogError::Unsupported(format!(
-                                "{}: refusing to move {} backwards — the newest build on branch {:?} \
-                                 is {} ({}, published {}), older than the pinned {} ({}, published {})",
-                                p.loc,
-                                opts.game,
-                                current.branch,
-                                newest.build_id,
-                                newest.version_name,
-                                newest.date_published,
-                                current.build_id,
-                                current.version_name,
-                                current.date_published,
-                            ))
-                            .into());
-                        }
-                        gogbuild
-                            .insert(key, (newest.build_id.clone(), newest.version_name.clone()));
-                        (newest.build_id, newest.version_name)
-                    }
+                    Mode::Latest => gog::newest_on_branch(all, opts.gog_branch.as_deref())?,
+                    Mode::Update => gog::newest_on_pinned_branch(
+                        all,
+                        p.gog_branch()?,
+                        cur,
+                        p.str_field("datePublished")?,
+                    )?,
+                    Mode::Recompute => unreachable!("handled above"),
                 };
-                if cur != build {
+                // A build can be promoted between tracks without changing its ID. An explicit
+                // --latest track switch must still record the selected branch for future updates.
+                if cur != build.build_id
+                    || (opts.mode == Mode::Latest && p.gog_branch()? != build.branch.as_deref())
+                {
                     changes.push(Change {
                         loc: p.loc.clone(),
                         pname: p.opt_str("pname").unwrap_or_default().to_string(),
                         key: "buildId",
                         from: cur.to_string(),
-                        to: build,
-                        version: Some(version),
+                        to: build.build_id.clone(),
+                        version: Some(build.version_name.clone()),
+                        gog_build: Some(build.clone()),
                     });
                 }
             }
@@ -394,6 +367,7 @@ fn check_inner(opts: &Opts) -> Result<(Report, VersionsFile), Box<dyn std::error
                         from: cur.clone(),
                         to: cur,
                         version: None,
+                        gog_build: None,
                     });
                     continue;
                 }
@@ -455,6 +429,7 @@ fn check_inner(opts: &Opts) -> Result<(Report, VersionsFile), Box<dyn std::error
                         // whichever ABI that row's `exe` names. The build id is opaque but it is true of
                         // the whole depot, which is what a row actually pins.
                         version: Some(info.build_id.clone()),
+                        gog_build: None,
                     });
                 }
             }
@@ -472,7 +447,21 @@ fn check_inner(opts: &Opts) -> Result<(Report, VersionsFile), Box<dyn std::error
 
 /// Recompute every changed pin and return the new file text. Emits nothing unless ALL of them resolve.
 pub fn emit(opts: &Opts) -> Result<String, Box<dyn std::error::Error>> {
-    let (report, mut file) = check(opts)?;
+    let (report, file) = check(opts)?;
+    emit_checked(opts, report, file, hash_pin)
+}
+
+fn emit_checked(
+    opts: &Opts,
+    report: Report,
+    mut file: VersionsFile,
+    mut hash: impl FnMut(
+        &Pin,
+        &str,
+        &gog::HashOpts,
+        &Opts,
+    ) -> Result<Hashed, Box<dyn std::error::Error>>,
+) -> Result<String, Box<dyn std::error::Error>> {
     let pins = file.pins()?;
     if report.up_to_date() {
         if report.held() {
@@ -525,7 +514,7 @@ pub fn emit(opts: &Opts) -> Result<String, Box<dyn std::error::Error>> {
                 h.clone()
             }
             None => {
-                let h = hash_pin(pin, &c.to, &hopts, opts)?;
+                let h = hash(pin, &c.to, &hopts, opts)?;
                 hashed_by_content.insert(key, h.clone());
                 h
             }
@@ -561,6 +550,11 @@ pub fn emit(opts: &Opts) -> Result<String, Box<dyn std::error::Error>> {
         .flat_map(|(loc, fields)| fields.into_iter().map(move |(k, v)| (loc.clone(), k, v)))
         .collect();
     file.apply_all(&edits)?;
+    for c in &report.changes {
+        if let Some(b) = &c.gog_build {
+            file.set_gog_metadata(&c.loc, b.branch.as_deref(), &b.date_published)?;
+        }
+    }
     Ok(file.render())
 }
 
@@ -849,7 +843,11 @@ fn classify(
 /// The `--fingerprint` counterpart of `classify`: same human-actionable sorting, different verdict.
 /// Fingerprinting is per row — a row no stored account can fetch is left untouched while every other
 /// row is written — so neither "re-pinned" nor the all-or-nothing DLC clause would be true of it.
-fn classify_fingerprint(e: Box<dyn std::error::Error>, pin: &Pin, game: &str) -> Box<dyn std::error::Error> {
+fn classify_fingerprint(
+    e: Box<dyn std::error::Error>,
+    pin: &Pin,
+    game: &str,
+) -> Box<dyn std::error::Error> {
     let what = format!("{game} {} could not be fingerprinted: {e}", pin.loc);
     match blocked_from(e.as_ref(), what.clone()) {
         Some(b) => Box::new(b),
@@ -873,9 +871,9 @@ pub fn fingerprint(opts: &Opts) -> Result<(String, Vec<String>), Box<dyn std::er
     let mut edits: Vec<(PinLoc, String, String)> = Vec::new();
     let mut blocked: Vec<String> = Vec::new();
     let push_unity = |edits: &mut Vec<(PinLoc, String, String)>,
-                          loc: &PinLoc,
-                          unity: &Option<unity::Facts>,
-                          scripting: &Option<unity::Scripting>| {
+                      loc: &PinLoc,
+                      unity: &Option<unity::Facts>,
+                      scripting: &Option<unity::Scripting>| {
         for (k, v) in unity_fields(unity, scripting) {
             edits.push((loc.clone(), k, v));
         }
@@ -914,10 +912,15 @@ pub fn fingerprint(opts: &Opts) -> Result<(String, Vec<String>), Box<dyn std::er
                 let build = pin.str_field("buildId")?;
                 let os = pin.opt_str("os").unwrap_or("windows");
                 let lang = pin.opt_str("lang").unwrap_or("en");
-                eprintln!("  {}: product {product} build {build} ({os}, {lang})", pin.loc);
-                gog::fingerprint_build(product, build, os, lang, &hopts).map(|(unity, scripting)| {
-                    push_unity(&mut edits, &pin.loc, &unity, &scripting);
-                })
+                eprintln!(
+                    "  {}: product {product} build {build} ({os}, {lang})",
+                    pin.loc
+                );
+                gog::fingerprint_build(product, build, os, lang, &hopts).map(
+                    |(unity, scripting)| {
+                        push_unity(&mut edits, &pin.loc, &unity, &scripting);
+                    },
+                )
             }
             // No version pin, and no file list to read: nothing a fingerprint could record.
             Store::GogInstaller => continue,
@@ -995,12 +998,7 @@ pub fn scaffold(opts: &Opts, spec: &NewSpec) -> Result<String, Box<dyn std::erro
         } => {
             let want = opts.gog_branch.clone();
             let all = gog::builds(product_id, os)?;
-            let b = all
-                .iter()
-                .find(|b| b.public && b.branch.as_deref() == want.as_deref())
-                .ok_or_else(|| {
-                    format!("{product_id}/{os} has no public build on branch {want:?}")
-                })?;
+            let b = gog::newest_on_branch(&all, want.as_deref())?;
             let platform = platform.clone().unwrap_or_else(|| default_platform(os));
             eprintln!(
                 "  {} build {} ({}) on branch {:?}",
@@ -1041,8 +1039,7 @@ pub fn scaffold(opts: &Opts, spec: &NewSpec) -> Result<String, Box<dyn std::erro
                     gog_row(
                         &format!("{}-{}", opts.game, short_os(os)),
                         product_id,
-                        &b.build_id,
-                        &b.version_name,
+                        b,
                         &h.sri,
                         os,
                         lang,
@@ -1073,8 +1070,7 @@ pub fn scaffold(opts: &Opts, spec: &NewSpec) -> Result<String, Box<dyn std::erro
                     let mut row = gog_row(
                         &format!("{}-{}-{}", opts.game, name, short_os(os)),
                         product_id,
-                        &b.build_id,
-                        &b.version_name,
+                        b,
                         &sri,
                         os,
                         lang,
@@ -1174,8 +1170,7 @@ pub fn scaffold(opts: &Opts, spec: &NewSpec) -> Result<String, Box<dyn std::erro
 fn gog_row(
     pname: &str,
     product_id: &str,
-    build_id: &str,
-    version: &str,
+    build: &gog::BuildRef,
     hash: &str,
     os: &str,
     lang: &str,
@@ -1184,8 +1179,10 @@ fn gog_row(
     serde_json::json!({
         "pname": pname,
         "productId": product_id,
-        "buildId": build_id,
-        "version": version,
+        "buildId": build.build_id,
+        "version": build.version_name,
+        "branch": build.branch,
+        "datePublished": build.date_published,
         "outputHash": hash,
         "outputHashMode": "recursive",
         "os": os,
@@ -1216,6 +1213,252 @@ fn short_os(os: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn build(id: &str, branch: Option<&str>, day: u8) -> gog::BuildRef {
+        gog::BuildRef {
+            build_id: id.into(),
+            version_name: format!("version-{id}"),
+            branch: branch.map(str::to_string),
+            date_published: format!("2026-11-{day:02}T12:00:00+0000"),
+            public: true,
+        }
+    }
+
+    fn gog_fixture(branch: Option<&str>) -> Opts {
+        let repo = std::env::temp_dir().join(format!(
+            "propnix-gog-update-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let path = versions_path(&repo, "test-game");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let b = build("old", branch, 10);
+        let base = gog_row("test-win", "123", &b, "sha256-old", "windows", "en", "game");
+        let mut dlc = gog_row(
+            "test-dlc",
+            "123",
+            &b,
+            "sha256-old-dlc",
+            "windows",
+            "en",
+            "dlc",
+        );
+        dlc["dlcId"] = serde_json::json!("456");
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&serde_json::json!({
+                "fetchInfo": {"gog": {"x86_64-windows": [base]}}, "dlc": {"expansion": dlc}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        Opts {
+            repo,
+            game: "test-game".into(),
+            credential_dir: "/nonexistent".into(),
+            workers: 1,
+            window_bytes: 1,
+            branch: None,
+            mode: Mode::Update,
+            gog_branch: None,
+            gog_account: None,
+            steam_account: None,
+        }
+    }
+
+    fn fake_hash() -> Hashed {
+        Hashed {
+            sri: "sha256-new".into(),
+            deps_build_id: None,
+            anchors: None,
+            steam_api_interfaces: None,
+            unity: None,
+            unity_scripting: None,
+        }
+    }
+
+    #[test]
+    fn aged_out_gog_pins_update_on_their_recorded_branch_and_commit_all_metadata() {
+        for branch in [None, Some("Experimental")] {
+            let opts = gog_fixture(branch);
+            let path = versions_path(&opts.repo, &opts.game);
+            let original = std::fs::read_to_string(&path).unwrap();
+            let mut calls = 0;
+            let mut private = build("private", branch, 30);
+            private.public = false;
+            let (report, file) = check_with_builds(&opts, |product, os| {
+                assert_eq!((product, os), ("123", "windows"));
+                calls += 1;
+                // Deliberately unsorted, no old pin, and a newer build on a different track.
+                Ok(vec![
+                    build("middle", branch, 15),
+                    private.clone(),
+                    build("other-track", Some("other"), 29),
+                    build("new", branch, 20),
+                ])
+            })
+            .unwrap();
+            assert_eq!(calls, 1, "base and DLC share one build-list snapshot");
+            assert_eq!(report.changes.len(), 2);
+            assert!(report.changes.iter().all(|c| c.to == "new"));
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                original,
+                "check is read-only"
+            );
+            let text = emit_checked(&opts, report, file, |_, _, _, _| Ok(fake_hash())).unwrap();
+            let updated: serde_json::Value = serde_json::from_str(&text).unwrap();
+            for row in [
+                &updated["fetchInfo"]["gog"]["x86_64-windows"][0],
+                &updated["dlc"]["expansion"],
+            ] {
+                assert_eq!(row["buildId"], "new");
+                assert_eq!(row["branch"], serde_json::json!(branch));
+                assert_eq!(row["datePublished"], "2026-11-20T12:00:00+0000");
+                assert_eq!(row["outputHash"], "sha256-new");
+            }
+        }
+    }
+
+    #[test]
+    fn absent_gog_tracks_and_rollbacks_still_block_without_the_old_build() {
+        let opts = gog_fixture(Some("Experimental"));
+        for all in [
+            vec![],
+            vec![build("stable", None, 30)],
+            vec![build("rollback", Some("Experimental"), 9)],
+        ] {
+            let err = check_with_builds(&opts, |_, _| Ok(all.clone()))
+                .err()
+                .unwrap();
+            let err = classify_check(err, &opts.game);
+            assert!(matches!(
+                err.downcast_ref::<Blocked>(),
+                Some(Blocked::Refused(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn latest_records_an_explicit_track_switch_and_recompute_preserves_metadata() {
+        let mut opts = gog_fixture(Some("Experimental"));
+        opts.mode = Mode::Latest;
+        let (report, file) =
+            check_with_builds(&opts, |_, _| Ok(vec![build("stable", None, 1)])).unwrap();
+        let text = emit_checked(&opts, report, file, |_, _, _, _| Ok(fake_hash())).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(doc["fetchInfo"]["gog"]["x86_64-windows"][0]["branch"].is_null());
+        assert!(doc["dlc"]["expansion"]["branch"].is_null());
+        assert_eq!(
+            doc["dlc"]["expansion"]["datePublished"],
+            "2026-11-01T12:00:00+0000"
+        );
+
+        opts.mode = Mode::Recompute;
+        let (report, file) =
+            check_with_builds(&opts, |_, _| panic!("recompute needs no branch lookup")).unwrap();
+        let text = emit_checked(&opts, report, file, |_, _, _, _| Ok(fake_hash())).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(doc["dlc"]["expansion"]["buildId"], "old");
+        assert_eq!(doc["dlc"]["expansion"]["branch"], "Experimental");
+        assert_eq!(
+            doc["dlc"]["expansion"]["datePublished"],
+            "2026-11-10T12:00:00+0000"
+        );
+    }
+
+    #[test]
+    fn a_failed_dlc_hash_emits_no_gog_pin_or_metadata_update() {
+        let opts = gog_fixture(None);
+        let (report, file) =
+            check_with_builds(&opts, |_, _| Ok(vec![build("new", None, 20)])).unwrap();
+        let mut hashed = 0;
+        let result = emit_checked(&opts, report, file, |pin, _, _, _| {
+            hashed += 1;
+            if pin.is_dlc() {
+                Err("DLC unavailable".into())
+            } else {
+                Ok(fake_hash())
+            }
+        });
+        assert_eq!(hashed, 2);
+        assert!(result.is_err());
+        let saved = VersionsFile::load(&versions_path(&opts.repo, &opts.game)).unwrap();
+        assert!(saved
+            .pins()
+            .unwrap()
+            .iter()
+            .all(|p| p.opt_str("buildId") == Some("old")));
+    }
+
+    #[test]
+    fn latest_records_a_track_switch_even_when_both_tracks_share_a_build() {
+        let mut opts = gog_fixture(Some("Experimental"));
+        let (report, _) = check_with_builds(&opts, |_, _| {
+            Ok(vec![build("old", Some("Experimental"), 10)])
+        })
+        .unwrap();
+        assert!(report.up_to_date());
+
+        opts.mode = Mode::Latest;
+        let (report, file) =
+            check_with_builds(&opts, |_, _| Ok(vec![build("old", None, 10)])).unwrap();
+        assert_eq!(report.changes.len(), 2);
+        let text = emit_checked(&opts, report, file, |_, _, _, _| Ok(fake_hash())).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(doc["dlc"]["expansion"]["buildId"], "old");
+        assert!(doc["dlc"]["expansion"]["branch"].is_null());
+    }
+
+    #[test]
+    fn gog_freezes_and_explicit_version_holds_keep_their_semantics() {
+        let opts = gog_fixture(Some("Experimental"));
+        let path = versions_path(&opts.repo, &opts.game);
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc["pin"] = serde_json::json!({"freeze": true, "reason": "held deliberately"});
+        std::fs::write(&path, doc.to_string()).unwrap();
+        let (report, _) =
+            check_with_builds(&opts, |_, _| panic!("frozen pins need no lookup")).unwrap();
+        assert!(report.held());
+        assert!(report.up_to_date());
+
+        doc["pin"] =
+            serde_json::json!({"version": {"gog": "version-held"}, "reason": "held deliberately"});
+        std::fs::write(&path, doc.to_string()).unwrap();
+        let (report, file) =
+            check_with_builds(&opts, |_, _| Ok(vec![build("held", None, 1)])).unwrap();
+        let text = emit_checked(&opts, report, file, |_, _, _, _| Ok(fake_hash())).unwrap();
+        let updated: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(updated["dlc"]["expansion"]["buildId"], "held");
+        assert!(updated["dlc"]["expansion"]["branch"].is_null());
+        assert_eq!(
+            updated["dlc"]["expansion"]["datePublished"],
+            "2026-11-01T12:00:00+0000"
+        );
+    }
+
+    #[test]
+    fn gog_metadata_is_required_even_when_the_old_build_is_still_available() {
+        let opts = gog_fixture(None);
+        let path = versions_path(&opts.repo, &opts.game);
+        let original: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for key in ["branch", "datePublished"] {
+            let mut doc = original.clone();
+            doc["fetchInfo"]["gog"]["x86_64-windows"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            std::fs::write(&path, doc.to_string()).unwrap();
+            let err = check_with_builds(&opts, |_, _| {
+                panic!("missing metadata must not trigger inference")
+            })
+            .err()
+            .unwrap();
+            assert!(err.to_string().contains(key));
+        }
+    }
 
     /// Factorio pins ONE Steam Linux depot under two platform keys (Wube ships both ABIs in depot 427523),
     /// so the refresher must recognise them as the same content and stream it once, not twice.
@@ -1281,6 +1524,7 @@ mod tests {
                 from: "111".into(),
                 to: "222".into(),
                 version: Some("2.1.15".into()),
+                gog_build: None,
             }],
         };
         assert!(!r.up_to_date());

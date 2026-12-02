@@ -7,6 +7,8 @@
           "productId": "1162687982",
           "buildId": "60111426140032314",
           "version": "1.0 (1705)V2",
+          "branch": null,
+          "datePublished": "2026-10-08T11:48:42+0000",
           "outputHash": "sha256-4lcsOzLiYehiop5VtJ7tlbfTyWAw+4xIAd/9TP8kT8w=",
           "outputHashMode": "recursive",
           "os": "windows",

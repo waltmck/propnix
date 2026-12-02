@@ -115,7 +115,7 @@ struct PinArgs {
     /// without moving the game to a new version.
     #[arg(long, conflicts_with_all = ["latest", "new"])]
     recompute: bool,
-    /// Ignore the recorded build/manifest AND the release branch it implies; go to the newest build
+    /// Ignore the recorded build/manifest AND the recorded GOG branch; go to the newest build
     /// and rehash. Bypasses the never-move-backwards guard, so it can move a game onto a different
     /// release track — say which with --gog-branch.
     #[arg(long, conflicts_with = "new")]

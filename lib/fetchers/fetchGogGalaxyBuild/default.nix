@@ -59,6 +59,10 @@
   productId, # NUMERIC GOG product id, e.g. "1308320804" (Hollow Knight). NOT the slug.
   buildId, # the pinned GOG Galaxy build id
   version, # human version string, for the derivation name / provenance
+  # Required update provenance; kept out of the derivation environment. The updater follows this
+  # branch and compares dates even when buildId has left GOG's recent-build list.
+  branch, # null = the default branch; a string = a named release track
+  datePublished, # GOG UTC timestamp, YYYY-MM-DDTHH:MM:SS+0000
   outputHash, # recursive sha256 (SRI) of the assembled game tree
   outputHashMode ? "recursive",
   outputHashAlgo ? "sha256",
@@ -109,6 +113,8 @@ runCommand (lib.strings.sanitizeDerivationName "${pname}-${version}")
     passthru = {
       inherit
         version
+        branch
+        datePublished
         unityVersion
         unityChangeset
         unityScripting

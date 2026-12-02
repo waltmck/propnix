@@ -1288,6 +1288,26 @@ pub struct BuildRef {
     pub public: bool,
 }
 
+/// GOG publishes UTC timestamps in this fixed-width format, so string order is time order.
+/// Reject missing or differently formatted dates instead of silently disabling rollback checks.
+pub fn valid_publication_date(date: &str) -> bool {
+    let b = date.as_bytes();
+    b.len() == 24
+        && &b[19..] == b"+0000"
+        && [4, 7, 10, 13, 16]
+            .into_iter()
+            .zip(b"--T::")
+            .all(|(i, c)| b[i] == *c)
+        && (0..19)
+            .filter(|i| ![4, 7, 10, 13, 16].contains(i))
+            .all(|i| b[i].is_ascii_digit())
+        && ("01"..="12").contains(&&date[5..7])
+        && ("01"..="31").contains(&&date[8..10])
+        && &date[11..13] <= "23"
+        && &date[14..16] <= "59"
+        && &date[17..19] <= "59"
+}
+
 /// The product's build list, newest first. Anonymous.
 pub fn builds(product_id: &str, os: &str) -> R<Vec<BuildRef>> {
     let v = get_json(
@@ -1298,64 +1318,69 @@ pub fn builds(product_id: &str, os: &str) -> R<Vec<BuildRef>> {
         .get("items")
         .and_then(Value::as_array)
         .ok_or_else(|| GogError::Parse("builds list has no items".into()))?;
-    Ok(items
-        .iter()
-        .map(|b| BuildRef {
-            build_id: b
-                .get("build_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            version_name: b
-                .get("version_name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            branch: b.get("branch").and_then(Value::as_str).map(str::to_string),
-            date_published: b
-                .get("date_published")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            public: b.get("public").and_then(Value::as_bool).unwrap_or(false),
-        })
-        .collect())
+    items.iter().map(parse_build).collect()
 }
 
-/// The newest build on the SAME BRANCH as the one currently pinned.
-///
-/// Picking "the newest public build" outright is wrong and actively dangerous: a pin may sit on a named
-/// release track. Factorio is pinned to `Experimental` 2.1.14, while the newest default-branch build is
-/// 2.0.77 — so the naive rule would have silently DOWNGRADED it. A pin's branch is not recorded in
-/// versions.json, so it is inferred from the pinned build itself; if that build is no longer listed we
-/// refuse rather than guess which track it belonged to.
-pub fn newest_on_pinned_branch(
-    product_id: &str,
-    os: &str,
+fn parse_build(b: &Value) -> R<BuildRef> {
+    let string = |key: &str| {
+        b.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| GogError::Parse(format!("build has no string {key}")))
+    };
+    let branch = match b.get("branch") {
+        Some(Value::Null) => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+        _ => {
+            return Err(GogError::Parse(
+                "build branch must be null or a non-empty string".into(),
+            ))
+        }
+    };
+    let date_published = string("date_published")?;
+    if !valid_publication_date(&date_published) {
+        return Err(GogError::Parse(format!(
+            "invalid GOG publication date {date_published:?}"
+        )));
+    }
+    Ok(BuildRef {
+        build_id: string("build_id")?,
+        version_name: string("version_name")?,
+        branch,
+        date_published,
+        public: b
+            .get("public")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| GogError::Parse("build has no boolean public".into()))?,
+    })
+}
+
+/// Select from the recorded release track, independently of whether the old build is still listed.
+pub fn newest_on_branch<'a>(all: &'a [BuildRef], branch: Option<&str>) -> R<&'a BuildRef> {
+    all.iter()
+        .filter(|b| b.public && b.branch.as_deref() == branch)
+        .max_by(|a, b| a.date_published.cmp(&b.date_published))
+        .ok_or_else(|| GogError::Unsupported(format!("no public GOG build on branch {branch:?}")))
+}
+
+/// Follow the recorded branch without moving backwards. Neither check depends on the old build
+/// remaining in GOG's recent-build list: its branch and publication date travel with the pin.
+pub fn newest_on_pinned_branch<'a>(
+    all: &'a [BuildRef],
+    branch: Option<&str>,
     pinned: &str,
-) -> R<(BuildRef, BuildRef)> {
-    let all = builds(product_id, os)?;
-    let cur = all
-        .iter()
-        .find(|b| b.build_id == pinned)
-        .cloned()
-        .ok_or_else(|| {
-            GogError::Unsupported(format!(
-                "build {pinned} is no longer listed for {product_id}/{os}, so its release branch cannot \
-                 be determined (GOG returns only the most recent builds). Re-pin this game by hand."
-            ))
-        })?;
-    let branch = cur.branch.clone();
-    let newest = all
-        .iter()
-        .find(|b| b.branch == branch && b.public)
-        .cloned()
-        .ok_or_else(|| {
-            GogError::Unsupported(format!(
-                "{product_id}/{os} has no public build on branch {branch:?}"
-            ))
-        })?;
-    Ok((newest, cur))
+    published: &str,
+) -> R<&'a BuildRef> {
+    let newest = newest_on_branch(all, branch)?;
+    if newest.date_published.as_str() < published {
+        return Err(GogError::Unsupported(format!(
+            "refusing to move build {pinned} backwards — the newest GOG build on branch {branch:?} \
+             is {} ({}, published {}), older than the pin's datePublished {published}; \
+             use --latest (and --gog-branch for a named track) only to accept this rollback explicitly",
+            newest.build_id, newest.version_name, newest.date_published,
+        )));
+    }
+    Ok(newest)
 }
 
 /// The newest DEFAULT-branch build, for the human-facing `gog latest` command.
@@ -1711,7 +1736,11 @@ fn fetch_file_bytes(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let f = &plan.files[idx];
     let cdn = cdn_for(&[f.product.clone()], product_id, build_id, None, opts)?;
-    let items: Vec<(String, Chunk)> = f.chunks.iter().map(|c| (f.product.clone(), c.clone())).collect();
+    let items: Vec<(String, Chunk)> = f
+        .chunks
+        .iter()
+        .map(|c| (f.product.clone(), c.clone()))
+        .collect();
     let sizes: Vec<u64> = f.chunks.iter().map(|c| c.size).collect();
     let pf = crate::pin::engine::ordered(
         std::sync::Arc::new(cdn),
@@ -1768,7 +1797,10 @@ pub fn fingerprint_build(
     // never a Unity player, and must not make a non-Unity title look like one.
     let own = |f: &FileInfo| f.product == product_id;
     let scripting = crate::pin::unity::scripting_of(
-        plan.files.iter().filter(|f| own(f)).map(|f| f.path.as_str()),
+        plan.files
+            .iter()
+            .filter(|f| own(f))
+            .map(|f| f.path.as_str()),
     );
     let Some(idx) = plan
         .files
@@ -1901,6 +1933,35 @@ mod bench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_metadata_cannot_silently_lose_the_branch_or_rollback_guard() {
+        let valid = serde_json::json!({
+            "build_id": "new", "version_name": "2.0", "branch": null,
+            "date_published": "2026-12-01T11:44:34+0000", "public": true
+        });
+        assert!(parse_build(&valid).is_ok());
+        for field in ["branch", "date_published", "public"] {
+            let mut invalid = valid.clone();
+            invalid.as_object_mut().unwrap().remove(field);
+            assert!(parse_build(&invalid).is_err(), "missing {field}");
+        }
+        for date in [
+            "",
+            "2026-12-01",
+            "2026-12-01T11:44:34+0100",
+            "2026-13-01T11:44:34+0000",
+        ] {
+            let mut invalid = valid.clone();
+            invalid["date_published"] = Value::String(date.into());
+            assert!(parse_build(&invalid).is_err(), "invalid date {date}");
+        }
+        for branch in [serde_json::json!(false), serde_json::json!(" ")] {
+            let mut invalid = valid.clone();
+            invalid["branch"] = branch;
+            assert!(parse_build(&invalid).is_err());
+        }
+    }
 
     fn plan_of(files: &[(&str, u64)], dirs: &[&str]) -> Plan {
         Plan {

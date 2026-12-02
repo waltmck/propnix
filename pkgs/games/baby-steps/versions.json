@@ -7,6 +7,8 @@
           "productId": "1103818610",
           "buildId": "59494052613282825",
           "version": "12.12.2025 13-57-40 GOG v1",
+          "branch": null,
+          "datePublished": "2026-03-09T13:08:30+0000",
           "outputHash": "sha256-lvc8Bze9lEsKu02PDdRCWYEVmqhbQbYnviaucFT+8Fo=",
           "outputHashMode": "recursive",
           "os": "windows",

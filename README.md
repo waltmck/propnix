@@ -165,6 +165,41 @@ benefits of native kernel mounts. That design leans on several host capabilities
 | GOG/Steam account owning the title + its token | **building** a game payload (FOD fetch) | yes (build-time) |
 | Nix's classic build users, i.e. `auto-allocate-uids = false` | reading that token inside the FOD sandbox — an auto-allocated build runs as a synthetic uid/gid in no host group, so a 0640 token is unreadable and only a world-readable one would work | yes (build-time) |
 
+## Emulator and runtime packages
+
+`packages.<system>` contains only games, so `with inputs.propnix.packages.${pkgs.stdenv.hostPlatform.system};`
+brings only the final game outputs into scope. The emulator stack, runtimes, graphics layers,
+SDK shims and tools are exposed separately under `devPackages.<system>`:
+
+```sh
+nix build '.#devPackages.aarch64-linux.fex-linux'  # x86/i386 Linux programs
+nix build '.#devPackages.aarch64-linux.fexdlls'    # Windows programs under Wine
+nix build '.#devPackages.aarch64-linux.wineMono'
+```
+
+`fex-linux` and `fexInterpreter` name the same package. FEX, box64, the llvm-mingw toolchains and
+ARM Windows cross builds are available on `aarch64-linux`; the shared components are also exposed
+on `x86_64-linux`.
+
+Windows variants use `<package>-<target>` names, such as `dxvk-aarch64-windows`,
+`dxvk-aarch64ec-windows`, `galaxyStub-i386-windows` and `unityMono-aarch64-windows`.
+Each Unity player is exposed as `unityPlayer-<target>-<version>-<variant>`, with `development`
+and `nondevelopment` variants and version dots replaced by underscores, for example
+`unityPlayer-aarch64-windows-6000_0_61f1-nondevelopment`.
+Individual Mono streams remain available through the package's
+`streams` attribute, for example
+`nix build '.#devPackages.aarch64-linux.unityMono-aarch64-windows.streams."6000.0"'`.
+
+List the exported names for a host with:
+
+```sh
+nix eval --json '.#devPackages.aarch64-linux' --apply builtins.attrNames
+```
+
+The whole package scope, structured registries and override functions remain available under
+`legacyPackages.<system>`, including `winPkgs` and `unityPlayer`. `nix run .#propnix` still runs
+the CLI; the NixOS module installs it from `devPackages`.
+
 ## How it runs
 
 `mkApp` evaluates a game's module (two orthogonal axes: `fetcher` × `emulatedPlatform`) and dispatches to

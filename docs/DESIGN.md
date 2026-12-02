@@ -67,7 +67,8 @@ Each is a commitment. Superseded entries have been rewritten to the current deci
 
 ```
 propnix/
-├── flake.nix                      # single nixpkgs pin; outputs: legacyPackages(=scope), packages, apps,
+├── flake.nix                      # single nixpkgs pin; outputs: packages (games), devPackages (components),
+│                                  #   legacyPackages (=scope), apps,
 │                                  #   checks (config-resolution + cli-tests), ci (the eval matrix),
 │                                  #   nixosModules, and lib: mkScope — the public entry point, a scope
 │                                  #   for your own `pkgs`/config — plus mkSeal/flattenTuning/defaultScrub

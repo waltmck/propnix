@@ -36,26 +36,46 @@
       # Whole scope per system, for `nix build .#legacyPackages.<system>.<x>` and downstream reuse.
       legacyPackages = scopes;
 
-      packages = forAllSystems (
+      # Final outputs: `with propnix.packages.<system>; …` brings only games into scope.
+      # No `default` — a game is chosen explicitly.
+      packages = forAllSystems (system: scopes.${system}.games);
+
+      # Components for development, debugging and reuse, separate from the game packages.
+      devPackages = forAllSystems (
         system:
         let
           scope = scopes.${system};
+          # Export every non-game derivation. Keep functions, registries and metadata in
+          # legacyPackages; host-specific packages are already absent/null in the scope.
+          direct = lib.filterAttrs (_: lib.isDerivation) (
+            builtins.removeAttrs scope (builtins.attrNames scope.games)
+          );
+          # Keep the component list flat. Give each Windows process target its own discoverable
+          # name while retaining the default-target aliases (dxvk, unityMono, etc.) in direct.
+          windows = lib.concatMapAttrs (
+            target: packages:
+            lib.mapAttrs' (name: package: lib.nameValuePair "${name}-${target}" package) (
+              lib.filterAttrs (_: lib.isDerivation) packages
+            )
+          ) scope.winPkgs;
+          # Unity players are a version/variant registry rather than a single derivation. Export
+          # every packaged player; their existing unfree metadata and cache policy still apply.
+          players = lib.concatMapAttrs (
+            target: _:
+            lib.concatMapAttrs (
+              version: variants:
+              lib.mapAttrs' (
+                variant: package:
+                lib.nameValuePair "unityPlayer-${target}-${lib.replaceStrings [ "." ] [ "_" ] version}-${variant}" package
+              ) variants
+            ) scope.unityPlayer.${target}
+          ) scope.unityPlayer.targets;
         in
-        {
-          inherit (scope)
-            wine
-            dxvk
-            vkd3d
-            prefixLower
-            propnix-launcher
-            propnix-cli
-            ;
-          # No `default` — a game is chosen explicitly (`.#hollow-knight`); the flake default is left blank.
-        }
-        // scope.games # every auto-discovered game (pkgs/games/*) exposed as `.#<name>`
-        # aarch64-only: the ARM64EC toolchain + FEX/box64 emulators (absent on x86_64).
-        // lib.optionalAttrs (system == "aarch64-linux") {
-          inherit (scope) fexdlls llvmMingw box64;
+        direct
+        // windows
+        // players
+        // lib.optionalAttrs (scope ? fexInterpreter) {
+          fex-linux = scope.fexInterpreter;
         }
       );
 

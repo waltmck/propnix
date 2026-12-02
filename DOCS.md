@@ -126,7 +126,7 @@ triple + the guard semantics.
 
 | path | what |
 |---|---|
-| `flake.nix` | pins nixpkgs 26.11; exposes `packages`/`legacyPackages`/`lib`/`apps` + `nixosModules` for `aarch64-linux` and `x86_64-linux` |
+| `flake.nix` | pins nixpkgs 26.11; exposes games through `packages`, developer components through `devPackages`, the full scope through `legacyPackages`, plus `lib`/`apps` and `nixosModules` for `aarch64-linux` and `x86_64-linux` |
 | `lib/default.nix` | the package set — a `lib.makeScope` where `callPackage` wires every edge by arg name, branching on host arch for the emulator set; holds the two registries (`fetchers`, `backends`) and auto-discovers `pkgs/games/*` |
 | `lib/mk-app.nix` | `mkApp` — the `evalModules` dispatcher: a game module (two orthogonal axes: `fetcher` × `emulatedPlatform`) → the selected backend's builder, plus the `.apply`/`.extend`/`.config`/`withDlc` override surface |
 | `lib/modules/` | `app-options.nix` (the typed top-level option schema, incl. the generated `fetchInfo.<fetcher>.<platform>` fetch matrix) + `types.nix` (the `knob`/`lastWins`/`dedupList` custom leaf types) |

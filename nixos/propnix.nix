@@ -160,8 +160,8 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.propnix-cli;
-      defaultText = lib.literalExpression "propnix.packages.\${system}.propnix-cli";
+      default = self.devPackages.${pkgs.stdenv.hostPlatform.system}.propnix-cli;
+      defaultText = lib.literalExpression "propnix.devPackages.\${system}.propnix-cli";
       description = ''
         The `propnix` CLI added to {option}`environment.systemPackages` — `propnix cred add <type>` writes
         the credential store at {option}`services.propnix.credentialsPath`. Defaults to the package from

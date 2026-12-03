@@ -6,9 +6,9 @@
           "pname": "repo-3241661",
           "appId": 3241660,
           "depotId": 3241661,
-          "manifestId": "8225435692675993447",
-          "version": "23363152",
-          "outputHash": "sha256-/tue1px3NtIl2JYv0Bo0iw95ZpBIqu4GlDTsXXJK+SU=",
+          "manifestId": "5967301047733798532",
+          "version": "26893562",
+          "outputHash": "sha256-eupHFLYNM1GhYyOwitiZQTt/tFk24Padf36UzNlCF2c=",
           "title": "R.E.P.O. (windows, Steam)",
           "steamApiInterfaces": [
             "STEAMAPPS_INTERFACE_VERSION008",
@@ -43,9 +43,11 @@
             "SteamUser023",
             "SteamUtils010"
           ],
-          "unityVersion": "2022.3.67f2",
-          "unityChangeset": "6bedba8691df",
-          "unityScripting": "mono"
+          "unityVersion": "6000.3.28f1",
+          "unityChangeset": "405e1800b434",
+          "unityScripting": "mono",
+          "depotKeySha256": "ec7985745b8bf985c24c848ff0309b6ddf00b3ae59b1ae373d029836aa1160d6",
+          "manifestSha256": "2f366dd9abc810525b10ed6963803065eb6b95e832cd754ccf820a15c339393e"
         }
       ]
     }

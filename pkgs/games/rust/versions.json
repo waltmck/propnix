@@ -6,12 +6,12 @@
           "pname": "rust-252495",
           "appId": 252490,
           "depotId": 252495,
-          "manifestId": "2121089069709655299",
-          "version": "26898638",
-          "outputHash": "sha256-mVbjHTV2y8Lfyvt0UrvYz5azj7NszdLDZ69QYR9+wSM=",
+          "manifestId": "8438445575363630247",
+          "version": "27181729",
+          "outputHash": "sha256-zPzlicPiUs5sGXNxnu8Sc4ks/9Omc9713kfKPTEVUAs=",
           "title": "Rust (windows, Steam)",
           "depotKeySha256": "3072a81ab1fe9b8b883f51af94d09e43b8819eed6ea0701e5c038fd63980accf",
-          "manifestSha256": "89b205a84034c152e99de82b4345379a19aa70b9e20e0006ffefaa99f12f9656",
+          "manifestSha256": "e1d8d8e4456946e6bfeb5f08819e1e617771d804b251c34fca55ca90124deb97",
           "steamApiInterfaces": [
             "STEAMAPPS_INTERFACE_VERSION008",
             "STEAMHTMLSURFACE_INTERFACE_VERSION_005",
@@ -53,12 +53,12 @@
           "pname": "rust-252494",
           "appId": 252490,
           "depotId": 252494,
-          "manifestId": "40027929817984575",
-          "version": "26898638",
-          "outputHash": "sha256-tUKPbJyvmhQMkBEsVGBvhT2EWYFkwDiAwIVXFtxKPHo=",
+          "manifestId": "3740149861669839323",
+          "version": "27181729",
+          "outputHash": "sha256-bzt4uvndY/egBYLN0KsqnkhTsM0aDHmAVUl8QrHJlHQ=",
           "title": "Rust (content, Steam)",
           "depotKeySha256": "d4198248ce9b53689a21f0e8fbd03a507506b8c7fc0483f461beb38e91beeb71",
-          "manifestSha256": "110a9055016431659ec323c67de2bd9b037e591e43fd359311ec2bb9cf58a6dc",
+          "manifestSha256": "e68ec9253aa4eced3a089be470edfbe1346875a7132c4f861893517af88361e1",
           "steamApiInterfaces": []
         }
       ]

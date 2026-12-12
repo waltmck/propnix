@@ -32,8 +32,9 @@ jobs:
       - name: build every player derivation (the live download)
         run: |
           set -euo pipefail
+          # Quote the version inside the Nix attribute path so its dots stay in a single key.
           attrs=$(nix eval --json '.#unityPlayer' --apply 'u:
-            builtins.concatLists (map (t: builtins.concatLists (map (v: map (x: "${t}.${v}.${x}") u.variants) (builtins.attrNames u.versions))) (builtins.attrNames u.targets))')
+            builtins.concatLists (map (t: builtins.concatLists (map (v: map (x: "${t}.\"${v}\".${x}") u.variants) (builtins.attrNames u.versions))) (builtins.attrNames u.targets))')
           for a in $(jq -r '.[]' <<<"$attrs"); do
             echo "== unityPlayer.$a"
             nix build --no-link --print-build-logs ".#unityPlayer.$a"

@@ -6,12 +6,12 @@
           "pname": "stellaris-linux-binaries",
           "appId": 281990,
           "depotId": 281994,
-          "manifestId": "4738634513864673866",
-          "version": "26940520",
-          "outputHash": "sha256-k4s7OXleinSVP3aXGAZh5vn9Dk1/L5gySttGKiukG30=",
+          "manifestId": "664487642436642968",
+          "version": "27144646",
+          "outputHash": "sha256-l4g8kXSYZExmUe3d85FPiYrQcuzLUfXPetefuoX1X5w=",
           "title": "Stellaris (Linux, Steam)",
           "depotKeySha256": "c4afc23459f1a268dbf249e85abacc551d4bd7ee4da15a45df9f42b6f92166a0",
-          "manifestSha256": "e088ffd4d33914f53f1730007efc310a1dfeea8d3d1e1dde623fb0f3b088f31b",
+          "manifestSha256": "711ea31c73f0fbeeebfa1d4eda9563e3ee0b2ab37708242c4977f2471e790f81",
           "steamApiInterfaces": [
             "STEAMAPPLIST_INTERFACE_VERSION001",
             "STEAMAPPS_INTERFACE_VERSION008",
@@ -50,12 +50,12 @@
           "pname": "stellaris-linux-data",
           "appId": 281990,
           "depotId": 281991,
-          "manifestId": "7346868841298249361",
-          "version": "26940520",
-          "outputHash": "sha256-ZB4KRW+9BSFhF7tQqR2X4+G+ug81qMnxWPrdI4VLsoc=",
+          "manifestId": "369177761158327641",
+          "version": "27144646",
+          "outputHash": "sha256-0XMaObr8aDTa7G6ugsBWov3JDqvhBf4YdyjXuky2smo=",
           "title": "Stellaris (Linux, Steam)",
           "depotKeySha256": "4e11012016545171c7e240de4ec8142718a9897ef93ec526251ecde8ed2537d5",
-          "manifestSha256": "674851547196b97cca12732d491089bde8756b8249f147d5d542a3344fad85de",
+          "manifestSha256": "2aa7bc46bbbdf911732d44a3a1c99cd10ca201f302f4368a54cd2981309e6823",
           "steamApiInterfaces": []
         }
       ]

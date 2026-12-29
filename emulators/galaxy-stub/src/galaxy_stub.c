@@ -43,7 +43,8 @@
  *    produces, so the engine's `GameServicesAsync` init phase never ends. Returning "not signed in" is NOT
  *    enough — nobody asked a question, they started an OPERATION. So: capture the AUTH listener at
  *    Register() and, from ProcessData(), deliver OnAuthFailure once. That is exactly what the real SDK does
- *    offline (Silksong logs `GOG authorization failed: FAILURE_REASON_GALAXY_SERVICE_NOT_AVAILABLE`).
+ *    offline (Silksong's x64 player logged `GOG authorization failed: FAILURE_REASON_GALAXY_SERVICE_NOT_AVAILABLE`).
+ *    Its ARM64 player cannot load the x64 GalaxyCSharpGlue plugin, so it continues offline before SDK init.
  *    VERIFIED: with the callback delivered, the retry of User()->slot7 stops, `dxgi_vk_swap_chain_init`
  *    is reached, GameThread leaves its parked `read()` and the game renders.
  *

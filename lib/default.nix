@@ -2,8 +2,8 @@
 # callPackage'd function whose ARGUMENT NAMES are resolved from this scope first (then from nixpkgs), so
 # the inter-package edges are wired automatically. The scope branches on the host arch:
 #
-#   * aarch64-linux — the winefex path: Hangover wine (ARM64X-hybrid) + FEX emulator DLLs + native ARM64EC
-#     DXVK/vkd3d + the ARM64EC toolchain (llvm-mingw). x86_64 Windows code runs under FEX.
+#   * aarch64-linux — Hangover Wine runs ARM64 Windows games directly with ARM64 DXVK/vkd3d.
+#     x86_64 Windows games use FEX and ARM64EC DXVK/vkd3d. llvm-mingw builds both sets of DLLs.
 #   * x86_64-linux  — the native path: the SAME wine source built for x86_64 (no arm64ec) + standard
 #     x86_64 DXVK/vkd3d (nixpkgs cross builds, flattened) + NO FEX (wine runs x86_64 natively).
 #

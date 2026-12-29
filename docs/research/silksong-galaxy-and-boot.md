@@ -1,12 +1,22 @@
 # Hollow Knight: Silksong — the Galaxy SDK and the boot path
 
-The findings behind pkgs/games/hollow-knight-silksong: how the game picks its online subsystem, what it
-does with the GOG SDK present and no network, and the loading-screen hang that was once blamed on the
-SDK. The spec neutralizes Galaxy with `wine.galaxyStubDlls` alone, as Hollow Knight's GOG build does; the
-`maskFiles` whiteouts it used to carry are gone because a multi-lower game dir (the ARM64EC Mono runtime
-arrives as an extra lower) cannot take a whiteout.
+The user confirmed that Silksong 1.1.33502 works with the [native ARM64 player](unity-arm64-player.md#verified)
+on aarch64. Both Windows players use the same GOG payload and save directory. The launcher's network
+namespace keeps the game offline on both platforms.
 
-## How the game decides (Assembly-CSharp.dll, read off the IL with monodis)
+On **ARM64**, Unity looks for native plugins under `Plugins/ARM64`. The game's packaging probe still
+sees `Plugins/x86_64/GalaxyCSharpGlue.dll`, so it tries to initialize GOG. The game catches
+`DllNotFoundException` for the x64-only glue, logs
+`GOG was not initialised, will not be used as online subsystem.` and continues to language selection.
+This message is expected on a working launch.
+
+On **x64**, Unity can load the shipped glue. `wine.galaxyStubDlls` covers both copies of the Galaxy SDK
+so the glue receives an offline sign-in failure.
+
+## How the game detects GOG
+
+The following analysis and x64 launch measurements used Silksong 1.0.30000. The packaging probe
+was identified by reading the IL of `Assembly-CSharp.dll` with `monodis`.
 
 `DesktopPlatform::CreateOnlineSubsystem()` collects candidates from four static `IsPackaged()` probes
 (GOG / GameCore / Steam / Streaming). Each is
@@ -21,7 +31,7 @@ is therefore `Hollow Knight Silksong_Data/Plugins/x86_64/GalaxyCSharpGlue.dll`. 
 XGamingRuntimeThunks.dll) the method logs "No online subsystems packaged." and returns with
 `onlineSubsystem` null; there is no `DesktopOnlineSubsystem` fallback.
 
-## With the SDK selected and no network
+## The x64 player with the SDK selected and no network
 
 Measured on the fixed mount table (3/3 headless runs, no mask, netns unshared, the real Galaxy64.dll): the
 title scene is reached every time and Player.log carries the whole story to a clean end:
@@ -43,10 +53,11 @@ userns replay confirmed both mounts, both erasures, all 152 `Managed/` entries v
 readable over the overlay lower (MAP_SHARED and MAP_PRIVATE). A game dir that is already multi-lower
 (DLC, extraLowers, steam.emu) cannot take a whiteout at all.
 
-## The loading-screen hang (not this game's fault)
+## Resolved loading-screen hang on the old mount table
 
-The symptom — the loading screen forever, a 113-byte Player.log ending at `Mono config path = …` — was
-the read-only `dosdevices` bind the shared wine defaults used to emit. mountmgr.sys's `add_drive()`
+The shared Wine defaults fixed this hang by making `dosdevices` a writable overlay. The old read-only
+bind left the game stuck on the loading screen with a 113-byte Player.log ending at
+`Mono config path = …`. On that mount table, mountmgr.sys's `add_drive()`
 retries a symlink into dosdevices forever when the write cannot succeed, holding `device_section` while it
 spins, so every other thread in the prefix blocks in any mountmgr IOCTL. Unity 6's first act after Mono
 init is exactly such an IOCTL (`NtQueryVolumeInformationFile` → `get_mountmgr_fs_info`), which is why the

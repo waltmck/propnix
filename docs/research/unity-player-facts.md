@@ -5,7 +5,8 @@ where its log goes and how to make it visible, which PlayerPrefs a given player 
 therefore which `presets.unity.*` fragments do anything), the fractional-scale cursor rule, and when
 the Mono assemblies in `<Product>_Data/Managed` need a writable directory. The Mono runtime side
 (the ARM64EC runtime, Unity's per-stream Mono branches, the export-coverage check) is in
-docs/research/unity-mono-arm64ec.md.
+[Unity Mono on ARM64EC](unity-mono-arm64ec.md). Hollow Knight and Silksong default to the
+[native ARM64 player and runtime](unity-arm64-player.md) on aarch64.
 
 | title | player | Mono runtime | player binary |
 |---|---|---|---|
@@ -14,7 +15,7 @@ docs/research/unity-mono-arm64ec.md.
 | Iron Lung | 2021.1.15f1 | MonoBleedingEdge | `UnityPlayer.dll` |
 | R.E.P.O. | 2022.3.67f2 | MonoBleedingEdge | `UnityPlayer.dll` |
 | Hollow Knight | 6000.0.61f1 | MonoBleedingEdge | `UnityPlayer.dll` |
-| Hollow Knight: Silksong | 6000.0.50f1 | MonoBleedingEdge | `UnityPlayer.dll` |
+| Hollow Knight: Silksong | 6000.0.61f1 | MonoBleedingEdge | `UnityPlayer.dll` |
 
 Cities: Skylines predates the `UnityPlayer.dll` split: the player is the exe. Baby Steps, Papers,
 Please, Rust and Iron Nest are IL2CPP builds (`GameAssembly.dll`, no `Managed/`).
@@ -35,7 +36,8 @@ list in file order:
   `2021.1.15f1`, `2021.1.15f1 (86235bd3171b)`, `2021.1.15f1_86235bd3171b`, `2018.3.0a1`, `5.0.0a1`.
 - 2022.3.67f2 (R.E.P.O.). UTF-16: `2022.3.67.7073210`, `2022.3.67f2 (6bedba8691df)`. ASCII:
   `2018.3.0a1`, `2022.3.67f2`, `2022.3.67f2 (6bedba8691df)`, `2022.3.67f2_6bedba8691df`, `5.0.0a1`.
-- 6000.0.61f1 (Hollow Knight). UTF-16: `6000.0.61.7643309`, `6000.0.61f1 (74a0adb02c31)`. ASCII:
+- 6000.0.61f1 (Hollow Knight and Silksong 1.1.33502). UTF-16:
+  `6000.0.61.7643309`, `6000.0.61f1 (74a0adb02c31)`. ASCII:
   `2018.3.0a1`, `6000.0.61f1`, `6000.0.61f1_74a0adb02c31`, `6000.0.61f1 (74a0adb02c31)`, `5.0.0a1`.
 
 So:
@@ -49,8 +51,10 @@ So:
 - Player.log prints the hash form at startup:
   `Initialize engine version: 2022.3.67f2 (6bedba8691df)`.
 
-lib/builders/unity-mono-tree.nix reads the version this way (UTF-16 first, then ASCII; the hash form
-before the bare form) to check a title's declared `unity.mono.stream`.
+Both tree builders check the shipped player's version against `unity.version`. The x64 player uses
+the ARM64EC runtime for its `unity.stream` on aarch64. The native ARM64 player must also match
+the shipped player's changeset. See [the runtime check](../../lib/builders/unity-mono-tree.nix)
+and [the native player check](../../lib/builders/unity-player-tree.nix).
 
 ## The player log
 
@@ -196,7 +200,8 @@ Per title, where `Managed` is served from and what happens:
 - Iron Lung (2021.1.15f1): the seeded tmpfs loads. The read-only `drive_c/game` bind fails.
 - R.E.P.O. (2022.3.67f2): a two-lower read-only overlay (steam.emu's entitlement tree above depot
   3241661) loads all 143 assemblies.
-- Hollow Knight: Silksong (6000.0.50f1): a multi-lower game dir loads.
+- Hollow Knight: Silksong 1.1.33502 (6000.0.61f1) loads with the ARM64 player and runtime layered
+  over the GOG tree. The earlier 1.0.30000 branch build also loaded with the ARM64EC runtime overlay.
 - Hollow Knight (6000.0.61f1): the default game-dir mount loads.
 - Cities: Skylines (5.6.7f1, the pre-MonoBleedingEdge runtime): the read-only `C:\game` bind loads
   every `Cities_Data/Managed` assembly.
@@ -219,8 +224,8 @@ assemblies in a writable directory load for these two players.
 - Unity Mono behind a multi-lower overlay as such. R.E.P.O. reaches its menu with no such row:
   `Begin MonoManager ReloadAssembly` / `- Loaded All Assemblies, in 0.220 seconds`, then Odin
   Serializer, then the scene. Seeding its Managed would cost 21 MB of RAM and a 143-file copy on
-  every launch. A userns replay of Silksong's mount table sees all 152 `Managed/` entries and reads
-  `mscorlib.dll` over the overlay lower with both MAP_SHARED and MAP_PRIVATE.
+  every launch. A userns replay of Silksong 1.0.30000's mount table saw all 152 `Managed/` entries
+  and read `mscorlib.dll` over the overlay lower with both MAP_SHARED and MAP_PRIVATE.
 
 The kernel-level cause of the KSP and Iron Lung failures is not established. The explanation that
 `mono_image_open` MAP_SHARED-maps each assembly and overlayfs cannot serve that from a lower layer

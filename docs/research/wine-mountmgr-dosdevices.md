@@ -88,8 +88,8 @@ log ends one line after `Mono config path = …`. The truncated log is a symptom
 the game. Observed on R.E.P.O. (Unity 2022.3.67f2), Cities: Skylines (Unity 5.6) and Hollow Knight:
 Silksong (Unity 6).
 
-Hollow Knight: Silksong shows it most cleanly: the loading screen forever and a 113-byte Player.log
-ending at `Mono config path = …`, where the next line would be
+On the old read-only mount, Hollow Knight: Silksong stalled at the loading screen with a 113-byte
+Player.log ending at `Mono config path = …`, where the next line would be
 `Input System module state changed to: Initialized.` (Unity 6 enters through
 `NtQueryVolumeInformationFile` → `get_mountmgr_fs_info`). Back to back on one headless sway, the
 same propnix-launcher binary, two baked configs differing in nothing but this row:
@@ -99,7 +99,7 @@ same propnix-launcher binary, two baked configs differing in nothing but this ro
 
 On the overlay row 18/18 further runs booted, six of them invoked exactly as a user does (plain
 `nix run .#hollow-knight-silksong`), each leaving a 3085-byte Player.log and a screenshotted
-language-select screen.
+language-select screen. The [native ARM64 build](silksong-galaxy-and-boot.md) uses the same shared fix.
 
 R.E.P.O. and Cities: Skylines need no per-title row for this hang once the overlay is in place; both
 reach their main menus on x86_64-linux.

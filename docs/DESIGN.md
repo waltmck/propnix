@@ -57,9 +57,9 @@ Each is a commitment. Superseded entries have been rewritten to the current deci
 
 **D16 — The module system: typed options, self-contained backend entries, `.apply` accumulation.** `mkApp` is Lassulus/wrappers-style two-tier: an `evalModules` option surface over plain builders, with `.apply` accumulating modules and re-evaluating. The schema (`lib/modules/app-options.nix`) types every top-level option with a `description`; `pname`/`appid` are deliberately default-less, and the two axes resolve per **D17**. The `fetchInfo` option tree is **generated** from the fetcher registry × the platform enum, so a typo at either level is an "option does not exist" eval error and a non-null value *is* availability (fetchInfo values must never depend on the axes — the matrix is read while they resolve). Each backend is one directory `lib/backends/<name>/` exporting a registry entry `{ modules; build; }` — options + dispatch arm co-located; **all** entries' modules are always imported (a game sets `wine.*`/`box64.*` conditionally, whatever backend wins; laziness makes the unused namespace free); `native` aliases the box64 entry with `modules = []` so shared options aren't declared twice. Reusable engine-family tuning ships as `lib/presets` fragments composed with `presets.mergeTuning` — a knob-aware deep merge that **throws on leaf collision** (fragments must be disjoint; overriding a preset means setting the knob in the game's own layer and letting the module merge win).
 
-**D17 — Build selection: game-ranked platforms × user-ranked fetchers, resolved purely at eval.** The instantiation config (`import propnix { pkgs; config.preferredFetchers = [ "steam" "gog" ]; }`, or `scope.overrideScope (final: prev: { propnixConfig.preferredFetchers = […]; })`) states the user's stores as a ranked **allowlist**; the default is every registered fetcher in registry order — "no account statement made", which reproduces the un-configured selection exactly. Each game states a `platformPreference` — its **quality ranking** of pinned platforms, derived automatically for a single-platform matrix and *required* explicitly the moment a second platform is pinned (the ratchet keeps ordering a stated judgment; Hollow Knight ranks `[ x86_64-linux x86_64-windows ]` — box64 benchmarks ahead of wine+FEX). Resolution is **platform-major lexicographic**: for each game-ranked platform, the first listed fetcher pinning it wins, so an account preference can shift the platform *only along the game's own ranking* (a gog-only user gets HK's sanctioned gog/x86_64-windows fallback; steam-only-linux Stellaris errs legibly, never degrades). The resolution is **pure** — credentials are never probed at eval; a mis-stated config fails at FOD-fetch time exactly as an absent account does. The list shapes defaults, it is not a sandbox: `.apply { fetcher = …; }` selects even an unlisted fetcher, and a game may state a rare, justified `fetcher = lib.mkDefault …` quality exception — every such exception must be listed in `lib/tests/resolution.nix` (the standing `checks.<system>.config-resolution` gate, which also pins every game's resolved `(fetcher, platform, backend)` triple and the guard semantics). Mechanically, the coupled axis defaults are cycle-free via `options.<axis>.highestPrio < (lib.mkOptionDefault null).priority` — an explicit definition constrains the other axis's walk; the injected schema default does not (`isDefined` is unusable here: the module system injects the default *as* a definition). `scope.resolvableGames` filters the catalog by a pure resolvability probe for enumerate-everything consumers.
+**D17 — Build selection: game-ranked platforms × user-ranked fetchers, resolved purely at eval.** The instantiation config (`import propnix { pkgs; config.preferredFetchers = [ "steam" "gog" ]; }`, or `scope.overrideScope (final: prev: { propnixConfig.preferredFetchers = […]; })`) states the user's stores as a ranked **allowlist**; the default is every registered fetcher in registry order — "no account statement made", which reproduces the un-configured selection exactly. Each game states a `platformPreference` — its **quality ranking** of pinned platforms, derived automatically for a single-platform matrix and *required* explicitly the moment a second platform is pinned. Hollow Knight ranks `[ "aarch64-windows" "x86_64-linux" "x86_64-windows" ]`. Silksong ranks `[ "aarch64-windows" "x86_64-windows" ]`. Resolution is **platform-major lexicographic**: for each game-ranked platform the host can run, the first listed fetcher pinning it wins, so an account preference can shift the platform *only along the game's own ranking* (a GOG-only user gets both games on `aarch64-windows` on aarch64 and `x86_64-windows` on x86_64). The resolution is **pure** — credentials are never probed at eval; a mis-stated config fails at FOD-fetch time exactly as an absent account does. The list shapes defaults, it is not a sandbox: `.apply { fetcher = …; }` selects even an unlisted fetcher, and a game may state a rare, justified `fetcher = lib.mkDefault …` quality exception — every such exception must be listed in `lib/tests/resolution.nix` (the standing `checks.<system>.config-resolution` gate, which also pins every game's resolved `(fetcher, platform, backend)` triple and the guard semantics). Mechanically, the coupled axis defaults are cycle-free via `options.<axis>.highestPrio < (lib.mkOptionDefault null).priority` — an explicit definition constrains the other axis's walk; the injected schema default does not (`isDefined` is unusable here: the module system injects the default *as* a definition). `scope.resolvableGames` filters the catalog by a pure resolvability probe for enumerate-everything consumers.
 
-**D18 — A native-process Windows build is a PLATFORM, and every PE is built for the platform's process.** `aarch64-windows` is a first-class `emulatedPlatform` (`lib/strategy.nix`): a Windows title run as a native ARM64 process — today a Unity title on Unity's own ARM64 player of the pinned release (`emulators/unity-player`, from Unity's per-release Windows Build Support module — unfree, downloaded per machine, never cached) with our plain-ARM64 Mono runtime, over the SAME store build as `x86_64-windows`. `lib/modules/unity-player.nix` **pins the pair**: for every fetcher whose `x86_64-windows` rows record a Mono player version the package set carries (`unityVersion`/`unityScripting`, written by `propnix pin`; `lib/modules/unity.nix` derives the facts), the same rows are pinned under `aarch64-windows`; the game ranks it in `platformPreference` like any platform, `runnable` restricts it to aarch64 hosts (x86 content of either width runs everywhere; anything else only on its own architecture — the wine entry turns a false into `meta.broken`, as the thin ones do), and on that platform the module unions the player, the crash handler, the runtime and the declared ARM64 plugins over the payload as an `extraLowers` tree that checks the payload's player and the packaged player against the pin at build time. Nothing else needs to know about the swap, because every Windows PE this repo builds is already instantiated once per PE **target** (`lib/win-toolchain.nix`: `x86_64-windows`, `i386-windows`, `aarch64-windows`, `aarch64ec-windows` — the last is this repo's name for ARM64EC, x64's ABI on ARM64 silicon that the hybrid wine+FEX stack runs x64 games through) the nixpkgs way — the same expression, a different toolchain record, exposed as `winPkgs.<target>.<pkg>` and checked by `lib/pe-check.py` (COFF machine + CHPE presence; an ARM64EC image is an x64 image distinguished only by its CHPE metadata) — and the consumers index that set by `emulatedPlatform`: the wine defaults bind the platform's Galaxy stub, the backend hands wine the platform's DXVK/vkd3d, steam-emu places the platform's gbe_fork where the ARM64 player resolves plugins (`<Data>/Plugins/ARM64/`). The A/B is `.apply { emulatedPlatform = "x86_64-windows"; }` (the x64 player under FEX with the ARM64EC runtime). CI holds every packaged player row to Unity's release API and CDN (`ci/unity-player-check.sh`, weekly full download in `unity-player-verify.yml`), and the pair exists only where a row does, so a pin bump to an unpackaged release drops the native platform rather than breaking it — the resolution gate then fails on HK's expected triple. The whole process is native ARM64 under wine; no emulation DLL is loaded (docs/research/unity-arm64-player.md).
+**D18 — A native-process Windows build is a PLATFORM, and every PE is built for the platform's process.** `aarch64-windows` is a first-class `emulatedPlatform` (`lib/strategy.nix`): a Windows title run as a native ARM64 process — today a Unity title on Unity's own ARM64 player of the pinned release (`emulators/unity-player`, from Unity's per-release Windows Build Support module — unfree, downloaded per machine, never cached) with our plain-ARM64 Mono runtime, over the SAME store build as `x86_64-windows`. `lib/modules/unity-player.nix` **pins the pair**: for every fetcher whose `x86_64-windows` rows record a Mono player version the package set carries (`unityVersion`/`unityScripting`, written by `propnix pin`; `lib/modules/unity.nix` derives the facts), the same rows are pinned under `aarch64-windows`; the game ranks it in `platformPreference` like any platform, `runnable` restricts it to aarch64 hosts (x86 content of either width runs everywhere; anything else only on its own architecture — the wine entry turns a false into `meta.broken`, as the thin ones do), and on that platform the module unions the player, the crash handler, the runtime and the declared ARM64 plugins over the payload as an `extraLowers` tree that checks the payload's player and the packaged player against the pin at build time. Nothing else needs to know about the swap, because every Windows PE this repo builds is already instantiated once per PE **target** (`lib/win-toolchain.nix`: `x86_64-windows`, `i386-windows`, `aarch64-windows`, `aarch64ec-windows` — the last is this repo's name for ARM64EC, x64's ABI on ARM64 silicon that the hybrid wine+FEX stack runs x64 games through) the nixpkgs way — the same expression, a different toolchain record, exposed as `winPkgs.<target>.<pkg>` and checked by `lib/pe-check.py` (COFF machine + CHPE presence; an ARM64EC image is an x64 image distinguished only by its CHPE metadata) — and the consumers index that set by `emulatedPlatform`: the wine defaults bind the platform's Galaxy stub, the backend hands wine the platform's DXVK/vkd3d, steam-emu places the platform's gbe_fork where the ARM64 player resolves plugins (`<Data>/Plugins/ARM64/`). The A/B is `.apply { emulatedPlatform = "x86_64-windows"; }` (the x64 player under FEX with the ARM64EC runtime). CI holds every packaged player row to Unity's release API and CDN (`ci/unity-player-check.sh`, weekly full download in `unity-player-verify.yml`), and the pair exists only where a row does, so a pin bump to an unpackaged release drops the native platform and fails the resolution check for the affected game. In the other direction, Silksong 1.1.33502 moved to a packaged release, so its existing x64 GOG pin gained a second platform and required an explicit ranking. The whole process is native ARM64 under wine; no emulation DLL is loaded (docs/research/unity-arm64-player.md).
 
 ---
 
@@ -290,17 +290,18 @@ box64 = import ./box64-tuning.nix;   # { bridgingLibs = p: [ … ]; guestLibs = 
 
 ### 1. Hollow Knight — the two-axis exemplar
 
-One module covers three pinned combos; the axes' `mkDefault`s pick gog/windows, and `.apply` selects the rest:
+Hollow Knight has three store builds and five selectable store/platform pairs. Both Windows builds
+can use either the x64 player or the ARM64 player. The Linux build is available from Steam.
 
 ```
-# The default combo is a plain attribute path:
-nix run .#hollow-knight        # gog/x86_64-windows (wine)
+# With default store preferences, aarch64 selects GOG/ARM64 Windows and x86_64 selects Steam/Linux.
+nix run '.#hollow-knight'
 
 # An override is a FUNCTION CALL, which a `.#attr` installable cannot express (nix parses the whole
 # string as an attribute path), so it goes through an expression:
 S='(builtins.getFlake (toString ./.)).legacyPackages.${builtins.currentSystem}.hollow-knight'
-nix run --impure --expr "$S"'.apply { fetcher = "steam"; }'                                 # steam/x86_64-windows (wine)
-nix run --impure --expr "$S"'.apply { fetcher = "steam"; emulatedPlatform = "x86_64-linux"; }'  # steam/x86_64-linux (box64)
+nix run --impure --expr "$S"'.apply { fetcher = "steam"; emulatedPlatform = "x86_64-windows"; }'
+nix run --impure --expr "$S"'.apply { fetcher = "steam"; emulatedPlatform = "x86_64-linux"; }'
 ```
 
 The spec (`pkgs/games/hollow-knight/default.nix`, abridged) sets everything conditionally on the axes:
@@ -311,18 +312,17 @@ mkApp ({ config, ... }: let
   onSteam = config.fetcher == "steam";
 in {
   pname = "hollow-knight"; appid = "hollow-knight"; name = "Hollow Knight";
-  fetcher = lib.mkDefault "gog";
-  emulatedPlatform = lib.mkDefault "x86_64-windows";
-  fetchInfo = (lib.importJSON ./versions.json).fetchInfo;      # the whole fetch matrix, one line
+  fetchInfo = (lib.importJSON ./versions.json).fetchInfo;
+  platformPreference = [ "aarch64-windows" "x86_64-linux" "x86_64-windows" ];
 
   exe = if onLinux then "hollow_knight.x86_64"
         else if onSteam then "hollow_knight.exe" else "Hollow Knight.exe";
 
-  # fetcher axis: Steam builds MASK the dlopen'd steam_api (true absence — an empty stub faults the
-  # loader); the GOG build instead STUBS its statically-imported Galaxy SDK (wine.galaxyStubDlls below).
-  maskFiles = lib.optionals onSteam
-    [ (if onLinux then "hollow_knight_Data/Plugins/libsteam_api.so"
-                  else "hollow_knight_Data/Plugins/x86_64/steam_api64.dll") ];
+  # steam-emu places the ARM64 shim in Plugins/ARM64 for the native Windows player.
+  steam.emu.libPaths = [
+    "hollow_knight_Data/Plugins/libsteam_api.so"
+    "hollow_knight_Data/Plugins/x86_64/steam_api64.dll"
+  ];
 
   saveBinds = [{
     src = "$PROPNIX_SAVE_DIR/$PROPNIX_APPID";
@@ -333,7 +333,7 @@ in {
   # platform axis: box64 lib triage + the two box64-specific dynarec workarounds
   box64 = import ./box64-tuning.nix;
   exeArgs = lib.optionals (config.backend == "box64") [ "-force-opengl" ];
-  env.SDL_VIDEODRIVER = lib.mkIf (config.backend == "box64") "x11";
+  env.SDL_VIDEODRIVER = "x11";
 
   wine = presets.mergeTuning [
     (presets.unity.framePacing "Software\\Team Cherry\\Hollow Knight")
@@ -346,6 +346,11 @@ in {
 `versions.json` is verbatim `fetchInfo` — `gog.x86_64-windows` (one Galaxy `buildId`-pinned arg-set) and `steam.{x86_64-windows,x86_64-linux}` (manifest-pinned depots).
 
 **On aarch64 the default is the NATIVE platform** (D18): the two Windows rows record Unity 6000.0.61f1, which `emulators/unity-player` packages, so `lib/modules/unity-player.nix` pins `gog|steam / aarch64-windows` from them and the game ranks it first — Unity's own ARM64 player and our ARM64 Mono runtime over the x64 payload; the GOG build binds the ARM64 Galaxy stub and the Steam build gets the ARM64 gbe_fork at `hollow_knight_Data/Plugins/ARM64/steam_api64.dll` — nothing in the process is emulated. An x86_64 host cannot run it (`runnable`), so there the Linux build stays the default. `.apply { emulatedPlatform = "x86_64-windows"; }` is the A/B back to the x64 player under FEX with the ARM64EC runtime.
+
+Silksong demonstrates the same selection with just one GOG build. Its [game module](../pkgs/games/hollow-knight-silksong/default.nix)
+ranks the native player first and the x64 player second. Both use the same save directory. The
+[native player notes](research/unity-arm64-player.md#verified) cover the verified launch and why the
+earlier Unity branch build could only use the x64 player.
 
 ### 2. Stellaris — Steam Linux two-depot build under box64
 

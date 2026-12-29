@@ -71,6 +71,14 @@ A/B). wine's Media Foundation/gstreamer path is the same builtin code for both p
 difference is in the x64 code FEX executes — Unity's in-player video decode — not in wine: a FEX wall of
 the x64 platform, which the native platform does not have.
 
+**Hollow Knight: Silksong 1.1.33502** (GOG `public-beta`, build `60328175047379373`) was confirmed
+working by the user with the default `aarch64-windows` configuration. A separate headless Sway run on
+an Apple M2 with DXVK reached language selection. `lib/pe-check.py` confirmed plain ARM64 for the
+executable, player, crash handler, Mono and MonoPosixHelper. The player and the payload both reported
+`6000.0.61f1 (74a0adb02c31)`, and the ARM64 runtime exported all 286 required entry points.
+Wine's DLL trace showed neither `libarm64ecfex.dll` nor `wowbox64.dll`. The game handled the
+[missing x64-only Galaxy glue](silksong-galaxy-and-boot.md) and continued offline.
+
 ## Pin facts
 
 `propnix pin` records `unityVersion`, `unityChangeset` and `unityScripting` per row (a streaming-hash tap
@@ -78,12 +86,14 @@ on `UnityPlayer.dll`, `--fingerprint` for a backfill; both stores). The player's
 `<major>.<minor>.<patch><type><n>[-suffix] (<12 hex>)` — UTF-16 from 2022.3 on, ASCII in older players —
 and the players also carry decoy strings (`5.0.0a1`, `2018.3.0a1`) ahead of the real one, so the
 hash-suffixed form is matched first (`pkgs/propnix-cli/src/pin/unity.rs`, `lib/builders/unity-version.sh`).
-Rows read off real payloads: Hollow Knight `6000.0.61f1`/`74a0adb02c31`/mono (all three rows), REPO
-`2022.3.67f2`/`6bedba8691df`/mono, Silksong `6000.0.50f1-uum-100966-branch1`/`16f07294548e`/mono (an
-internal Unity branch: no public module exists), KSP `2019.4.18f1`, Iron Lung `2021.1.15f1`.
+Hollow Knight (all three rows) and Silksong 1.1.33502 (GOG) both use `6000.0.61f1`/`74a0adb02c31`/mono.
+Other examples include REPO `2022.3.67f2`/`6bedba8691df`/mono, KSP `2019.4.18f1` and Iron Lung `2021.1.15f1`.
 
-**A player serves only data whose type hashes match its classes.** Tried for Silksong with the public
-6000.0.50f1 ARM64 player (changeset `f1ef1dca8bff`, the nearest public release to the branch build),
+### Why Silksong 1.0.30000 needed the x64 player
+
+Silksong 1.0.30000 used `6000.0.50f1-uum-100966-branch1`/`16f07294548e`, an internal Unity branch
+without a public player module. **A player serves only data whose type hashes match its classes.**
+We tested that build with the public 6000.0.50f1 ARM64 player (changeset `f1ef1dca8bff`),
 in two steps. (1) As shipped: the process starts natively and stops at the first engine step —
 Player.log reads `PlayerInitEngineNoGraphics settings: Failed to load PlayerSettings (internal index #0).
 Most likely data file is corrupted, or built with mismatching editor and platform support versions.`
@@ -94,10 +104,8 @@ build records for each class in place of a type tree: Silksong's `globalgamemana
 19 class hashes with Hollow Knight's 6000.0.61f1 file and differs in `PlayerSettings` (129) and
 `PhysicsManager` (55), and the converse test — Hollow Knight's 61f1 data retagged to 50f1 on the 50f1
 player — fails identically, so those layouts drift between 6000.0.x patch releases and the branch's
-match no public release's. UUM-100966 itself is an audio main-thread stall fix. What remains would be
-injecting full type trees for all classes of the root files (from a 6000.0.50f1 type-tree dump) so the
-player takes its safe-read path, with the branch's true layouts unknown — not pursued. A future patch
-of the title built on a public release gets the native platform automatically through its pin.
+match no public release's. UUM-100966 itself is an audio main-thread stall fix. The move to a public
+Unity release in 1.1.33502 lets the matching ARM64 player read the game data unchanged.
 
 ## The ARM64 target set
 

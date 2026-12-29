@@ -6,8 +6,8 @@
 # A game file authors a MODULE setting these options, conditionally on the two ORTHOGONAL axes:
 #   * `fetcher`          — WHERE the payload comes from (which store). Picks the payload source + which
 #                          store-integration DLL to neutralize (Galaxy stub vs Steam whiteout). A thin layer.
-#   * `emulatedPlatform` — the content's OS+ABI. Determines the `backend` (via resolveStrategy) and MOST
-#                          tweaks (wine tuning for a Windows build; box64 library triage for a Linux build).
+#   * `emulatedPlatform` — the game process's OS and ABI. Determines the backend and most tweaks.
+#                          Unity's ARM64 and x64 players can use the same Windows download.
 # Neither is stated per-game: both RESOLVE from the game's fetch matrix + its `platformPreference` quality
 # ranking + the user's `preferredFetchers` allowlist (platform-major lexicographic — see the axis options
 # below), and `.apply { … }` overrides either. The resolution is PURE (config-driven; credentials are
@@ -205,11 +205,11 @@ in
             `.apply { fetcher = …; emulatedPlatform = …; }`.'';
       defaultText = lib.literalExpression "the first game-ranked platform that this host can run and preferredFetchers can reach";
       description = ''
-        The content's OS+ABI. Drives `backend` (via resolveStrategy) and most per-game tweaks. Resolves to
-        the first `platformPreference` entry that (a) this HOST can run — `lib/strategy.nix` `runnable`,
-        which is how a game may rank a host-specific native build (aarch64-linux) first — and (b) is
-        reachable with the enabled fetchers; `.apply { emulatedPlatform = …; }` overrides (the fetcher then
-        re-resolves within it, and an unrunnable explicit choice is a legible `backend` error).
+        The game's process platform. It determines `backend` and most per-game tuning. The default is
+        the first `platformPreference` entry the host can run and the enabled fetchers can supply.
+        For example, Silksong ranks `aarch64-windows` first, so an aarch64 host uses the native Unity
+        player and an x86_64 host skips to `x86_64-windows`. An explicit `.apply { emulatedPlatform = …; }`
+        selects that platform and resolves the fetcher again. An unrunnable choice is marked broken.
       '';
     };
     backend = lib.mkOption {
@@ -217,9 +217,10 @@ in
       default = resolveStrategy (platformToNeed config.emulatedPlatform) stdenv.hostPlatform.system;
       defaultText = lib.literalExpression "resolveStrategy (platformToNeed config.emulatedPlatform) stdenv.hostPlatform.system";
       description = ''
-        The execution backend (a lib/backends/* registry entry): windows → wine (FEX/ARM64EC underneath on
-        aarch64); x86 linux → box64 on aarch64, native on x86_64; aarch64 linux → native. Override per
-        launch style: `.apply { backend = "fex"; }`.
+        The execution backend (a lib/backends/* registry entry). Windows games use Wine. On aarch64,
+        native ARM64 Windows processes run directly under Wine and x64 processes use FEX/ARM64EC.
+        On Linux, matching architectures run natively. An aarch64 host uses box64 for x64 Linux games
+        and FEX for i386 Linux games. Override the default with `.apply { backend = "fex"; }`.
 
         NB `resolveStrategy` is total over the registry — it answers which backend WOULD run the content,
         not whether this host can. A platform the host cannot run (aarch64 content on x86_64, reachable

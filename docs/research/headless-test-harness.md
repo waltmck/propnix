@@ -114,9 +114,10 @@ game). The two titles that exercised both record opposite buffering:
 
 - Rust (Unity, IL2CPP): stdout goes through a pipe and is block-buffered, so the `-logfile -` tail
   lags the process by kilobytes, while `Player.log` is flushed.
-- Hollow Knight: Silksong (Unity 6, player 6000.0.50f1): `Player.log` is buffered and flushed at
-  exit, so a truncated `Player.log` only says "killed or hung", never where; `-logfile -` with
-  `PROPNIX_DEBUG=1` is the view that keeps up.
+- Hollow Knight: Silksong 1.0.30000 (the earlier Unity 6000.0.50f1 branch build) buffered `Player.log`
+  until exit. A truncated log alone couldn't identify where it stopped. Use `-logfile -` with
+  `PROPNIX_DEBUG=1` for live output. The [native ARM64 run](unity-arm64-player.md#verified) of
+  1.1.33502 also used this approach.
 
 Use `-logfile -` with `PROPNIX_DEBUG=1` as the live view and read `Player.log` as the post-mortem
 after the process exits. On a hung process neither is authoritative about where it stopped: name the

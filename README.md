@@ -33,31 +33,30 @@ pattern: almost every knob for propnix packages is tunable via a module system e
 
 ## Supported games
 
-Core to Nix is the [concept]](https://ryantm.github.io/nixpkgs/stdenv/cross-compilation/#sec-cross-packaging)
+Core to Nix is the [concept](https://ryantm.github.io/nixpkgs/stdenv/cross-compilation/#sec-cross-packaging)
 of a `buildPlatform`, `hostPlatform`, and `targetPlatform`. The last can be safely
 ignored here; the first two are attributes of a derivation that describe respectively the architecture needed
 to _build_ the package and the architecture needed to _run_ the package. Although `propnix` provides a cache
 for the compiled portions of the project (e.g. our patched WINE and FEX), in order to support users who want
 to build from source we will always make `buildPlatform` equal `hostPlatform`.
 
-This project is somewhat unusual for Nix because it packages binaries built for a different architecture
-alongside their emulation stacks. In our case, a different abstraction is necessary: what is the architecture
-that the proprietary binary was built for (and that we need to emulate)? We call this `emulatedPlatform`. Often
-a single game may be available on multiple `emulatedPlatform`s, so the purview of this project is to support
-running several of these and experimentally find the best one (balancing performance and compatibility).
+`emulatedPlatform` describes the OS and architecture of the game process. Several platforms can share
+one download. For example, `nix run '.#hollow-knight-silksong'` uses the same GOG data on both hosts.
+On aarch64 it runs [Unity's native ARM64 Windows player](docs/research/unity-arm64-player.md) under
+Wine without FEX. On x86_64 it runs the x64 player that ships with the game.
 
-Often different `emulatedPlatform`s will be available on different fetchers (for example, Factorio for `aarch64-linux`
-is available on Steam but not on GoG). If the `emulatedPlatform` is overridden with `apply`, the module system will
-try to pick a fetcher to satisfy that preference (and it will fail with an error if it is unable to). 
+Stores can offer different platforms. For example, only Steam provides Factorio for `aarch64-linux`.
+If you override `emulatedPlatform` with `apply`, propnix selects an enabled store that provides it.
+Evaluation fails if no enabled store has that platform.
 
-**How to read these tables.** The below table give a matrix of supported fetchers and `emulatedPlatform`s on different
-hosts. **Bold** marks the default chosen by the project: propnix picks it from the game's own quality ranking, filtered
-by what your host can run.
+The first table shows the platforms each host can run, with the default in **bold**. The second
+shows which stores supply those platforms. A store can supply multiple platforms through one build.
 
-As usual, it is possible to pick the `emulatedPlatform` yourself using `apply`. An example:
+You can use `apply` to try another platform. The first command below selects Silksong's x64 player
+under FEX on aarch64. The second selects Hollow Knight's Linux build from Steam.
 
 ```sh
-nix run --impure --expr '(builtins.getFlake (toString ./.)).legacyPackages.${builtins.currentSystem}.hollow-knight.apply { emulatedPlatform = "x86_64-windows"; }'
+nix run --impure --expr '(builtins.getFlake (toString ./.)).legacyPackages.${builtins.currentSystem}.hollow-knight-silksong.apply { emulatedPlatform = "x86_64-windows"; }'
 nix run --impure --expr '(builtins.getFlake (toString ./.)).legacyPackages.${builtins.currentSystem}.hollow-knight.apply { fetcher = "steam"; emulatedPlatform = "x86_64-linux"; }'
 ```
 
@@ -80,7 +79,7 @@ that work there. The bolded `emulatedPlatform` is the default one.
 | `factorio` | **aarch64-linux**, x86_64-linux, x86_64-windows | **x86_64-linux**, x86_64-windows |
 | `fallout-nv` | **i386-windows** | **i386-windows** |
 | `hollow-knight` | **aarch64-windows**, x86_64-linux, x86_64-windows | **x86_64-linux**, x86_64-windows |
-| `hollow-knight-silksong` | **x86_64-windows** | **x86_64-windows** |
+| `hollow-knight-silksong` | **aarch64-windows**, x86_64-windows | **x86_64-windows** |
 | `homeworld-rm` | **i386-windows** | **i386-windows** |
 | `iron-lung` | **x86_64-windows** | **x86_64-windows** |
 | `iron-nest` | **x86_64-windows** | **x86_64-windows** |
@@ -120,7 +119,7 @@ game with entries under only one column can only be built by someone who owns it
 | `factorio` | x86_64-windows | aarch64-linux, x86_64-linux, x86_64-windows |
 | `fallout-nv` | i386-windows | — |
 | `hollow-knight` | aarch64-windows, x86_64-windows | aarch64-windows, x86_64-linux, x86_64-windows |
-| `hollow-knight-silksong` | x86_64-windows | — |
+| `hollow-knight-silksong` | aarch64-windows, x86_64-windows | — |
 | `homeworld-rm` | i386-windows | — |
 | `iron-lung` | x86_64-windows | — |
 | `iron-nest` | x86_64-windows | — |
@@ -206,11 +205,11 @@ the CLI; the NixOS module installs it from `devPackages`.
 the selected backend's builder (`mkWineApp` / `mkThinApp`), producing `bin/<name>` — a wrapper around
 `propnix-launcher` with a baked JSON config (store paths + defaults + the seal + the mount table). The
 scope injects the arch-appropriate emulator set, but the launcher, config, and game spec are identical.
-For **Windows** content that is wine — on aarch64 with FEX + ARM64EC DXVK/vkd3d, on x86_64 native with
-standard DXVK/vkd3d. A **Linux** build needs no prefix at all, and on aarch64 gets whichever emulator its
-ABI requires: box64 for an x86_64 payload, FEX for a 32-bit x86 one (box64 emulates x86_64 only), and
-nothing at all for an ARM64 payload. An x86_64 host runs every x86 Linux build directly. At launch the
-launcher:
+**Windows** games run under Wine. On aarch64, Hollow Knight and Silksong default to Unity's native ARM64
+player and ARM64 Mono. The x64 Windows builds use FEX and ARM64EC DXVK/vkd3d on aarch64 and run
+natively under Wine on x86_64. **Linux** builds need no prefix. On aarch64 they use box64 for an x86_64
+payload and FEX for a 32-bit x86 payload. ARM64 payloads run directly. An x86_64 host runs every x86
+Linux build directly. At launch the launcher:
 
 1. **single-instance** — an flock keyed on the appid; a duplicate launch focuses the running game and
    exits. It does so through **xdg-activation**: the duplicate hands its activation token (a desktop
@@ -223,8 +222,8 @@ launcher:
    view root, then binds the read-only system tree (`wine-prefix-lower`: `C:\Windows`, Program Files,
    dosdevices, the HKLM/`.Default` hives) and stacks **CoW overlays over the store** for the writable parts
    (the user profile, `ProgramData`, the `HKCU` hive) so writes persist to `$XDG_STATE_HOME` without any
-   copy. On the DXVK backend, the native ARM64EC DXVK/vkd3d DLLs are bound over the matching `system32`
-   builtins.
+   copy. The DXVK backend binds the DXVK/vkd3d DLLs for the game's process architecture over the
+   matching `system32` builtins.
 3. **saves** — the declared save location is a mount row binding a host dir out of the prefix (created on
    first launch, or the launch refuses if you pointed `PROPNIX_SAVE_DIR` somewhere missing).
 4. **seal** — a *targeted* env scrub (unset only `WINE*`/`FEX_*`/`BOX64_*`/`LD_*`, keep the rest of the

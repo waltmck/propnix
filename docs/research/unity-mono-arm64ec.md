@@ -5,12 +5,17 @@ The port of the ARM64EC runtime work (docs/research/mono-arm64ec.md) to Unity's 
 managed code natively on aarch64 instead of through FEX. Facts established at design time, then the
 feasibility spike in an incremental tree.
 
+This runtime applies to `x86_64-windows` under FEX on an aarch64 host. Hollow Knight and Silksong
+now default to [the native ARM64 player](unity-arm64-player.md#verified) on that host. Its Mono
+runtime is plain ARM64. Select `.apply { emulatedPlatform = "x86_64-windows"; }` to use the
+ARM64EC path described here.
+
 ## What UnityPlayer needs from the runtime
 
 - UnityPlayer.dll does not import `mono-2.0-bdwgc.dll`; it loads `MonoBleedingEdge/EmbedRuntime/
   mono-2.0-bdwgc.dll` by name and resolves `mono_*` symbols with GetProcAddress. The names sit as plain
   strings in the player: 275 for KSP (Unity 2019.4.18f1), 288 for Hollow Knight (6000.0.61f1) and
-  Silksong (6000.0.50f1, a custom `uum-100966` branch build), 58 of them `mono_unity_*`. Two of Hollow
+  Silksong 1.0.30000 (6000.0.50f1, a custom `uum-100966` branch build), 58 of them `mono_unity_*`. Two of Hollow
   Knight's names (`mono_gc_set_heap_validate_frequency`, `mono_gc_set_heap_verifier_callback`) are absent
   from its own shipped runtime, so lookups can be optional. Compatibility rule for an EC runtime:
   exports ⊇ (names in the player ∩ exports of the game's shipped runtime).
@@ -115,13 +120,14 @@ feasibility spike in an incremental tree.
   unity-mono/repo-ec.nix`, built with `--impure` from the incremental tree's DLL).
 - Which titles the 2022.3-stream build serves, by the compatibility rule (names the player resolves ∩
   exports of its shipped runtime): REPO 2022.3.67f2 (296 names), Hollow Knight 6000.0.61f1 (286) and
-  Silksong 6000.0.50f1 (286) — nothing missing, so one build covers the 2022.3 and 6000.0 streams. KSP
+  Silksong 1.0.30000 (Unity 6000.0.50f1, 286). The exports matched both streams, but the following
+  launch test showed why each stream needs its own runtime. KSP
   2019.4.18f1 (275) and Iron Lung 2021.1.15f1 (280) each miss the same 8 (`mono_custom_attrs_construct_
   by_type`, `mono_method_signature_checked`, `mono_unity_capture_memory_snapshot`, `mono_unity_free_
   captured_memory_snapshot`, `mono_unity_liveness_calculation_begin`, …): the older API family, which
   needs the 2019.4/2021.3 stream build. Baby Steps, Papers Please, Rust and Iron Nest are IL2CPP (no
-  mono runtime shipped) and are not affected. Silksong's package still uses a file mask, which does not
-  compose with an extra lower (see the `maskFiles` docs), so it is not a test candidate yet.
+  mono runtime shipped) and are not affected. Silksong joined the launch tests after removal of
+  its [Galaxy glue file masks](silksong-galaxy-and-boot.md).
 - Hollow Knight (GOG Windows build, player 6000.0.61f1) on the 2022.3-stream runtime: the runtime loads
   and the player resolves every name, then an unhandled access violation in UnityPlayer's own x64 code
   (`UnityPlayer.dll+0x74beed`, reading through rax = 0x2326 with r9 pointing into the runtime's data;
@@ -129,9 +135,8 @@ feasibility spike in an incremental tree.
   the player uses that could be matched have identical prototypes in both streams, so the exported API
   is not what differs: the player is reading runtime-internal data (a struct it peeks into, or a value
   whose meaning changed) in the 6000.0 layout. The export rule is necessary, not sufficient — the
-  runtime must come from the player's own stream. (The default `games.hollow-knight` on aarch64 is the
-  Steam Linux build under box64, which cannot use a Windows runtime at all; the test used
-  `.apply { emulatedPlatform = "x86_64-windows"; }`, the GOG Windows payload already in the store.)
+  runtime must come from the player's own stream. This test selected the GOG Windows payload with
+  `.apply { emulatedPlatform = "x86_64-windows"; }`.
 - `unity-6000.0-mbe` (e3f5e86f, bdwgc 1113fef) is a different base from 2022.3: Unity 6 carries its
   own Windows-ARM64 port — unwind-info generation (`mono_arch_unwindinfo_init_method_unwind_info_ex`,
   registration through `RtlAddGrowableFunctionTable` in mini-windows.c), a `__chkstk` JIT icall
@@ -201,19 +206,17 @@ feasibility spike in an incremental tree.
 - Game side: `unity.stream`, derived from the selected pin's `unityVersion`, selects the runtime in
   lib/modules/unity-mono.nix. An enabled Windows Mono pin whose stream is absent from
   the source registry fails evaluation on both hosts, including the x86_64 pin updater;
-  IL2CPP builds do not require a Mono package. On aarch64 wine backends, the module puts the stream's
+  IL2CPP builds do not require a Mono package. For the x64 player on aarch64, the module puts the stream's
   DLL over the payload as an `extraLowers` tree (lib/builders/unity-mono-tree.nix). The tree's
   derivation reads the payload: the player's version string must begin with the declared stream, and
   every `mono_*` name the player carries that the shipped runtime exports must be in the ARM64EC
   runtime's export list (`winedump -j export` reads the shipped x64 runtime; the EC list comes from the
   runtime derivation). `unity.mono.enable = false` is the A/B switch back to the shipped runtime.
-- Declared: Hollow Knight (`6000.0`; the Windows combos only, the default Linux combo under box64 is
-  untouched), Silksong (`6000.0`; its GalaxyCSharpGlue whiteouts are gone, since a multi-lower game dir
-  cannot take one — docs/research/silksong-galaxy-and-boot.md) and R.E.P.O. (`2022.3`). All three run on
-  the packaged builds: Hollow Knight (GOG Windows, player 6000.0.61f1, 286 entry points) plays in-world,
-  Silksong (6000.0.50f1, 286) boots, and R.E.P.O. (2022.3.67f2, 296) reaches its menu, each with the
-  store build byte-identical to the DLL mounted in the game dir. KSP (2019.4.18f1) waits on the older
-  stream.
+- The original ARM64EC launch tests reached gameplay in Hollow Knight (GOG Windows, 6000.0.61f1,
+  286 entry points), booted Silksong 1.0.30000 (6000.0.50f1 branch, 286) and reached the menu in
+  R.E.P.O. (2022.3.67f2, 296). In each case the mounted DLL matched the store build byte for byte.
+  For Silksong 1.1.33502 the x64 fallback built successfully against Unity 6000.0.61f1, with all
+  286 required exports present. The user confirmed the native ARM64 configuration works.
 - The packaged DLLs export the MONO_API surface (5295 and 5293 names); the incremental trees' DLLs
   additionally export 380 `GC_*` names, which no shipped runtime exports and no player binds.
 

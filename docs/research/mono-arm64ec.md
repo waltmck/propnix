@@ -1,16 +1,16 @@
 # Research: an ARM64EC Mono runtime for x64 managed titles under Hangover
 
-Status: proof of concept in progress. Nothing here is a decision; nothing here is packaged. Work
-happens in incremental build trees under /var/lib/games/mono-ec, never in Nix, until a patch is
-ready to package.
+This is the development log for the [packaged Wine Mono runtime](#packaging-standing-facts).
+For Unity titles see [ARM64EC Mono for the x64 player](unity-mono-arm64ec.md) and
+[the native ARM64 player](unity-arm64-player.md), now the aarch64 default for Hollow Knight and Silksong.
 
 ## Why
 
-Every managed title runs its Mono runtime as x64 code under FEX: wine-mono's
+The original x64 configurations ran their Mono runtimes under FEX, including wine-mono's
 `libmono-2.0-x86_64.dll` (Space Engineers) and Unity's `mono-2.0-bdwgc.dll` (Hollow Knight,
-Silksong, Iron Lung, KSP, REPO). The JIT emits x64 that FEX re-translates, and the JIT's
-self-modifying-code pattern is what FEX's 4 KiB-granular tracking handles worst on a 16 KiB host.
-A runtime built as ARM64EC would JIT straight to ARM64 and remove that layer for all managed code.
+Silksong, Iron Lung, KSP, REPO). The JIT emitted x64 that FEX had to translate again. Its
+self-modifying code was a poor fit for FEX's 4 KiB-granular tracking on a 16 KiB host.
+An ARM64EC runtime lets managed code JIT straight to ARM64 while the game process stays x64.
 
 ## The shape of the work (from reading, not yet from doing)
 

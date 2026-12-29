@@ -67,16 +67,16 @@ let
     civilization-6 = "steam/x86_64-windows/${wineB}";
     cyberpunk-2077 = "gog/x86_64-windows/${wineB}";
     dont-starve = "gog/i386-windows/${wineB}";
-    # The only HOST-DEPENDENT platform in the matrix: factorio ranks Wube's native ARM64 Linux build first,
-    # and `strategy.runnable` drops it on x86_64 (no ARM-on-x86 emulator here), so the resolver walks on
-    # down the SAME game-authored ranking to the x86_64 Linux build. Both are `native` — neither host
-    # emulates the platform it ends up on.
+    # Factorio ranks Wube's native ARM64 Linux build first. On x86_64 `strategy.runnable` skips it
+    # and the resolver selects the native x86_64 Linux build.
     factorio = if isAarch64 then "steam/aarch64-linux/native" else "steam/x86_64-linux/native";
     fallout-nv = "gog/i386-windows/${wineB}";
-    # The native ARM64 Windows platform (modules/unity-player.nix pins it from the x64 rows) is ranked
-    # first and runs on aarch64 only; x86_64 takes the Linux build natively.
-    hollow-knight = if isAarch64 then "gog/aarch64-windows/${wineB}" else "steam/x86_64-linux/${linuxB}";
-    hollow-knight-silksong = "gog/x86_64-windows/${wineB}";
+    # Both Team Cherry titles prefer the native ARM64 player on aarch64. On x86_64 Hollow Knight
+    # takes the Linux build and Silksong runs the original Windows player.
+    hollow-knight =
+      if isAarch64 then "gog/aarch64-windows/${wineB}" else "steam/x86_64-linux/${linuxB}";
+    hollow-knight-silksong =
+      if isAarch64 then "gog/aarch64-windows/${wineB}" else "gog/x86_64-windows/${wineB}";
     homeworld-rm = "gog/i386-windows/${wineB}";
     iron-lung = "gog/x86_64-windows/${wineB}";
     iron-nest = "gog/x86_64-windows/${wineB}";
@@ -200,17 +200,16 @@ let
     unity-facts-are-overridable =
       (dflt.stellaris.apply { unity.version = "2021.3.1f1"; }).config.unity.stream == "2021.3";
     # ── the native ARM64 Windows platform (modules/unity-player.nix) ──
-    # The pair is PINNED from the x64 rows wherever their recorded player version is packaged — Hollow
-    # Knight's two Windows fetchers — and nowhere else (REPO: 2022.3 has no ARM64 player; Silksong: an
-    # internal Unity branch build, which no public player can serve; Stellaris: not Unity).
+    # Both games share their x64 content with the ARM64 player. REPO's Unity 2022.3 has no ARM64
+    # player and Stellaris doesn't use Unity.
     native-platform-is-pinned-from-the-x64-rows =
       let
-        fi = dflt.hollow-knight.config.fetchInfo;
+        paired = rows: rows."x86_64-windows" != null && rows."aarch64-windows" == rows."x86_64-windows";
       in
-      fi.gog."aarch64-windows" == fi.gog."x86_64-windows"
-      && fi.steam."aarch64-windows" == fi.steam."x86_64-windows"
+      paired dflt.hollow-knight.config.fetchInfo.gog
+      && paired dflt.hollow-knight.config.fetchInfo.steam
+      && paired dflt.hollow-knight-silksong.config.fetchInfo.gog
       && dflt.repo.config.fetchInfo.steam."aarch64-windows" == null
-      && dflt.hollow-knight-silksong.config.fetchInfo.gog."aarch64-windows" == null
       && dflt.stellaris.config.fetchInfo.steam."aarch64-windows" == null;
     # `unity.player.enable = false` is the opt-out: the pair is gone.
     native-platform-opt-out =
@@ -228,16 +227,23 @@ let
       let
         names = g: map (l: l.name) g.config.extraLowers;
         hasTree = t: g: lib.any (lib.hasInfix t) (names g);
+        playerTreesMatch =
+          game:
+          let
+            native = game.apply { emulatedPlatform = "aarch64-windows"; };
+            x64 = game.apply { emulatedPlatform = "x86_64-windows"; };
+          in
+          native.config.unity.player.active
+          && hasTree "unity-player" native
+          && !(hasTree "unity-mono" native)
+          && !x64.config.unity.player.active
+          && !(hasTree "unity-player" x64)
+          && (hasTree "unity-mono" x64 == isAarch64);
       in
-      hkNative.config.unity.player.active
-      && hasTree "unity-player" hkNative
-      && !(hasTree "unity-mono" hkNative)
-      && !hkWin.config.unity.player.active
-      && !(hasTree "unity-player" hkWin)
-      && (hasTree "unity-mono" hkWin == isAarch64);
+      playerTreesMatch dflt.hollow-knight && playerTreesMatch dflt.hollow-knight-silksong;
     # Every pinned native pair records a Unity version emulators/unity-player packages (the module pins it
     # from the rows under exactly that condition, so a `propnix pin` bump to a release without a row drops
-    # the pair rather than breaking it — and the HK expectations above then fail, naming it).
+    # the pair and the affected game's resolution expectation above then fails).
     native-player-versions-are-packaged = lib.all (
       g:
       lib.all (
@@ -361,7 +367,7 @@ let
     # A HEALTHY package must carry NO brokenReason at all. The claim list is assembled unconditionally
     # and its reason chosen afterwards, so a claim that does not fire has to say so with a null reason
     # rather than an empty `systems` — otherwise the fallback hands a working package someone else's
-    # wall. Hollow Knight's default (box64 on aarch64, native on x86_64) makes no claim from any of the
+    # wall. Hollow Knight's default (ARM64 Wine on aarch64, native Linux on x86_64) makes no claim from any of the
     # three sources, so `brokenReason` must be absent, not merely unused.
     healthy-default-has-no-broken-reason =
       !(dflt.hollow-knight.meta ? brokenReason) && dflt.hollow-knight.meta.broken == false;

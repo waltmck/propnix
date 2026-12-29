@@ -29,8 +29,8 @@
 # `unityChangeset`; look the version up on the release API, `nix-prefetch-url` the module URL (the hash
 # below is the module's), and add the row. A row must be the title's EXACT release: a player loads only
 # data whose per-type layout hashes match its own classes, and those drift between 6000.0.x patch
-# releases, so a Unity-internal branch build (Silksong's `6000.0.50f1-uum-100966-branch1`) has no row to
-# add until Unity publishes a module for it (docs/research/unity-arm64-player.md).
+# releases. An internal branch build like Silksong 1.0.30000's `6000.0.50f1-uum-100966-branch1` needs
+# its own published module (docs/research/unity-arm64-player.md).
 {
   lib,
   stdenvNoCC,

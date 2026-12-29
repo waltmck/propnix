@@ -112,15 +112,15 @@ missing account):
 scope.overrideScope (final: prev: { propnixConfig.preferredFetchers = [ "gog" ]; })
 ```
 
-Semantics (D17): each game ranks its pinned **platforms** by quality (`platformPreference`; derived
-automatically for single-platform games); resolution is platform-major — for each game-ranked platform,
-the first of your `preferredFetchers` that pins it wins. Your account preference can shift a game's
-platform only along the game's own ranking (a gog-only user gets Hollow Knight's sanctioned
-gog/x86_64-windows fallback; a game with no reachable pair errs legibly, never degrades silently). The
-default — all fetchers, registry order — makes no account statement. The list shapes *defaults*:
-`.apply { fetcher = …; }` still selects anything pinned. `scope.resolvableGames` filters the catalog by a
-pure resolvability probe. The standing gate `checks.<system>.config-resolution` pins every game's resolved
-triple + the guard semantics.
+Each game ranks its **platforms** in `platformPreference`. The resolver walks that list in order
+and picks the first platform your host can run and your stores can supply. Within that platform,
+the first store in `preferredFetchers` with a pin wins. With only GOG enabled, Hollow Knight and
+Silksong select `aarch64-windows` on aarch64 and `x86_64-windows` on x86_64.
+
+By default all stores are enabled in registry order. You can override that choice with
+`.apply { fetcher = …; }`. Evaluation fails if no pair is available. Use `scope.resolvableGames`
+to list only games with a match. The `checks.<system>.config-resolution` test checks each game's
+default store, platform and backend as well as the selection rules.
 
 ## Layout
 
@@ -272,6 +272,11 @@ Drop a directory under `pkgs/games/<name>/` — it's auto-discovered into the sc
 
   These row keys are written by `propnix pin` itself rather than by you:
 
+  - **`unityVersion`, `unityChangeset` and `unityScripting`** identify the Unity player and scripting
+    backend. For a Windows Mono game with a matching [packaged ARM64 player](emulators/unity-player/),
+    `lib/modules/unity-player.nix` derives `aarch64-windows` from the `x86_64-windows` row. Keep the
+    store download pinned once. A pin refresh can add this platform even if the store still ships
+    only an x64 build, as happened with Silksong 1.1.33502.
   - **`branch` and `datePublished`** (GOG Galaxy, required) — the release track (`null` for the
     default branch, otherwise its exact name) and the build's publication timestamp in GOG's UTC
     format, `YYYY-MM-DDTHH:MM:SS+0000`. Discovery follows this branch and rejects candidates older
@@ -294,9 +299,12 @@ Drop a directory under `pkgs/games/<name>/` — it's auto-discovered into the sc
     never rewrites it. `fetchSteamDepot` appends `-beta <name>` only when it is not `public`, so existing
     pins are byte-identical. Passworded/hidden branches are out of scope: appinfo does not list them, and
     `pin` refuses rather than guessing.
-- **`default.nix`** — a **module** passed to `mkApp`: `pname`/`appid`/`name`, `fetcher` and
-  `emulatedPlatform` set with `lib.mkDefault` (so `.apply { fetcher = …; emulatedPlatform = …; }` can
-  select any other pinned pair), `fetchInfo = (lib.importJSON ./versions.json).fetchInfo;`, and `exe`.
+- **`default.nix`** is a module passed to `mkApp`. Set `pname`, `appid`, `name`, `exe` and
+  `fetchInfo = (lib.importJSON ./versions.json).fetchInfo;`. A single platform gets its ranking
+  automatically. When a second platform becomes available, declare the order explicitly, best first.
+  [Silksong](pkgs/games/hollow-knight-silksong/default.nix) uses
+  `platformPreference = [ "aarch64-windows" "x86_64-windows" ];`. The resolver chooses `fetcher` and
+  `emulatedPlatform` unless the caller overrides them with `.apply`.
   Everything else is optional and may be set conditionally on the axes: `exeArgs`, `workingDir`,
   `saveBinds` (HOME-relative `dst` on every backend), `maskFiles` (runtime whiteouts for dlopen'd store
   DLLs), `env`, `icon.{png,symbolic,auto}`, `broken.{systems,reason}`, `allowBroken`, `x87ReducedPrecision` (one knob, every emulator's spelling), `maintainers` (bare GitHub
